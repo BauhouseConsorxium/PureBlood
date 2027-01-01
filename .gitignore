@@ -1,6 +1,7 @@
 # Built files
 build/
 target/
+.wrangler/
 .DS_Store
 
 # The toolchain, upstream checkouts and early attempts

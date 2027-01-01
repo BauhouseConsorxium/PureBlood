@@ -36,6 +36,20 @@ build/linux/PureBlood/PureBlood
 
 Use `Ctrl` where this page says `Cmd`. `F11` fills the screen, and the wheel with `Shift` moves the desk. To have the whole library, link it: `mkdir -p ~/Music/Manticore/Library && ln -s "$(cd ../library/SonicLab && pwd)" ~/Music/Manticore/Library/`.
 
+### In a browser
+
+```sh
+cd PureBlood/manticore
+./web/build.sh
+python3 -m http.server -d build/web/PureBlood
+```
+
+PureBlood is online at https://pureblood.bauhouse.cc. Its owner updates it with `npx wrangler deploy -c web/wrangler.jsonc`.
+
+For your own build, open http://localhost:8000. You need `wasm-ld`, a clang that can make WebAssembly (`brew install llvm lld`), and Python 3. The folder `build/web/PureBlood` works on any web server; for the microphone it has to be `https` or `localhost`. Sounds and cartridges that you bring along stay in your browser, and SAVE downloads the desk. The page has the recordings of the first desk and the talempong; `./web/build.sh --library` adds the whole library, which is much larger. Those recordings belong to Living Sonic Lab, so ask there before you put the page on the internet.
+
+A finger works as the mouse, and a finger that rests is the right button. It was tried in Chrome and Firefox on a Mac.
+
 ## Prepare the tables
 
 After the first screen you set up the floor of your gig: up to four tables, small or long, moved and turned into a row, an L or a U, with school wood, clean wood, black cloth or a flight case on top. School wood comes with the scratches and the correction fluid of whoever sat there before. The TABLES button brings you back at any time, and the sound goes on.

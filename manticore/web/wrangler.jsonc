@@ -1,0 +1,8 @@
+{
+  // Puts build/web/PureBlood on Cloudflare: npx wrangler deploy -c web/wrangler.jsonc
+  "name": "pureblood",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../build/web/PureBlood" },
+  "routes": [{ "pattern": "pureblood.bauhouse.cc", "custom_domain": true }],
+  "workers_dev": false
+}

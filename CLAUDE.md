@@ -3,7 +3,7 @@
 | Folder | What it is |
 |---|---|
 | `pd-blood/` | Pure Data's engine in Blood. `engine/` is the port, `clib/` its C interface, `parity/` compares it with libpd |
-| `manticore/` | The macOS app, which is called PureBlood. Only folders, the namespace, desk files and the folder in Music keep its first name. `app/` is all Blood, `mac/host.m` only opens the window, files and audio devices |
+| `manticore/` | The macOS app, which is called PureBlood. Only folders, the namespace, desk files and the folder in Music keep its first name. `app/` is all Blood, `mac/host.m` only opens the window, files and audio devices. `linux/host.c` does the same on Linux, and `web/host.js` with `web/sound.js` in a browser |
 | `blood/`, `libpd/` | Upstream checkouts, for reading. Don't change them |
 | `amulet/`, `pd-blood-spike/` | Early attempts. Nothing uses them |
 
@@ -85,6 +85,8 @@ Undo (`history.blood`) compares the whole desk, in the words of `save.blood`, af
 A cable is a `Rope` (`rope.blood`): loose and swinging, or `laid` along a route, which is saved and goes along when its boxes move. Whoever changes a box's place by other means than the mouse needs `App.follow_plugs` before the desk is compared or saved.
 
 The desk of the first start is the text in `starter.blood`, in the words of `save.blood`; `App.opening` makes it. `App.new` has the desk for tests, whose numbers many tests use. `build.sh` copies the recordings that `starter.blood` names into the app, where the host looks if the library doesn't have them.
+
+There are three hosts. A new `mtc_*` function or a change in `mac/host.m` is needed in `linux/host.c` and `web/` too. In the browser the page and the audio thread share no memory: each has its own copy of the program, and `web/sound.js` gets messages, loops and the sound of the cutter.
 
 In tests, `click` uses places on the desk as if it hadn't moved. A box at the far right between y 150 and 190 lies under the tab at the window's edge, which takes the click. Move the box to a free place first.
 

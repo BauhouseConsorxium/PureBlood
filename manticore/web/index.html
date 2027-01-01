@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PureBlood</title>
+<meta name="description" content="A desk of experimental instruments in pixel art. Pure Data, written in the Blood language.">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; overscroll-behavior: none; }
+  canvas { position: fixed; left: 0; top: 0; image-rendering: pixelated; touch-action: none; outline: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #word { position: fixed; inset: 0; display: grid; place-items: center; padding: 2em; text-align: center; font: 16px/1.5 ui-monospace, monospace; color: #f2d9b0; pointer-events: none; white-space: pre-line; }
+</style>
+<canvas id="desk" tabindex="0" role="img" aria-label="A desk with a sequencer, two cassette players, a kalimba, a small keyboard, a mixer, effects and an amplifier. More can be added"></canvas>
+<div id="word" role="status">Loading PureBlood…</div>
+<script type="module" src="host.js"></script>
+</html>
