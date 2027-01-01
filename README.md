@@ -24,6 +24,18 @@ open build/PureBlood.app
 
 If Blood can't find a suitable clang, set `BLOOD_CC` to the path of one.
 
+### Linux
+
+On Linux, `linux/host.c` takes the place of `mac/host.m`. You need Blood, a C compiler and SDL2 (`libsdl2-dev`) to build it, and `ffmpeg` and `zenity` to run it. It was tried on Linux Mint 22.3 with X11, on x86-64.
+
+```sh
+cd PureBlood/manticore
+./linux/build.sh
+build/linux/PureBlood/PureBlood
+```
+
+Use `Ctrl` where this page says `Cmd`. `F11` fills the screen, and the wheel with `Shift` moves the desk. To have the whole library, link it: `mkdir -p ~/Music/Manticore/Library && ln -s "$(cd ../library/SonicLab && pwd)" ~/Music/Manticore/Library/`.
+
 ## Prepare the tables
 
 After the first screen you set up the floor of your gig: up to four tables, small or long, moved and turned into a row, an L or a U, with school wood, clean wood, black cloth or a flight case on top. School wood comes with the scratches and the correction fluid of whoever sat there before. The TABLES button brings you back at any time, and the sound goes on.
