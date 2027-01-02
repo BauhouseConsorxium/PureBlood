@@ -11,6 +11,11 @@
 //   PureBlood --cut FILE PNG [OUT]  reads a sound file and makes a PNG of the loop cutter. With OUT, keeps the WAV, puts the loop on the first
 //                                  tape and writes 12 seconds of what comes out of its patch as a WAV
 //   PureBlood --bench              times the drawing and the sound
+//   PureBlood --guest PNG SECONDS FILE [DESK [OUT]]   drops a guest device, loads a desk file, plays so long without a window
+//                                  or an audio device, prints checksums of the sound and makes a PNG. OUT gets the desk as a file.
+//                                  - stands for no FILE or no DESK
+//   PureBlood --guest-check FILE [BLOCKS]   runs a guest device alone and prints checksums, as parity/guest.mjs does
+// Guest devices are kept in Music/Manticore/Guests, or in the folder that PUREBLOOD_GUESTS names.
 #define _GNU_SOURCE
 #include <SDL.h>
 #include <ctype.h>
@@ -33,6 +38,7 @@
 #include <pmmintrin.h>
 #endif
 #include "manticore.h"
+#include "../native/guest.h"
 
 #define RATE 44100
 #define BLOCK 64
@@ -145,6 +151,7 @@ static void run_block(float *out) {
         else if (load.at || settled > SETTLE + 2000) load.at = loading;
         if (load.at >= loading) atomic_store(&load.done, true);
     }
+    guests_play(sound);
     if (!mtc_sound_tick(sound, in, BLOCK, out, BLOCK * 2)) { memset(out, 0, BLOCK * 2 * sizeof *out); failed++; }
     play_clip(out);
     mtc_sound_finish(sound, out, BLOCK * 2);
@@ -224,6 +231,9 @@ static void free_retired(void) {
 
 // ---- between the program and the sound ----
 
+// The time for the pictures of guest devices: the one that the program got last.
+static double guest_now;
+
 static void pump(void) {
     static uint8_t text[LOG];
     unsigned at = atomic_load_explicit(&log_out, memory_order_relaxed), size = atomic_load_explicit(&log_in, memory_order_acquire) - at;
@@ -236,12 +246,18 @@ static void pump(void) {
     atomic_store_explicit(&pictures_out, seen, memory_order_release);
 
     unsigned to = atomic_load_explicit(&messages_in, memory_order_relaxed);
-    while (to - atomic_load_explicit(&messages_out, memory_order_acquire) < MESSAGES) {
-        Message *m = &messages[to % MESSAGES];
-        m->size = (uint32_t)mtc_next_message(app, (uint8_t *)m->name, sizeof m->name, &m->value, 1);
-        if (!m->size) break;
-        to++;
-        atomic_store_explicit(&messages_in, to, memory_order_release);
+    // Twice, because what the guests answer makes new messages.
+    for (int round = 0; round < 2; round++) {
+        while (to - atomic_load_explicit(&messages_out, memory_order_acquire) < MESSAGES) {
+            Message *m = &messages[to % MESSAGES];
+            m->size = (uint32_t)mtc_next_message(app, (uint8_t *)m->name, sizeof m->name, &m->value, 1);
+            if (!m->size) break;
+            // The knobs of a guest are for both of its copies. The sound engine ignores these names.
+            guests_knob(m->name, m->size, m->value);
+            to++;
+            atomic_store_explicit(&messages_in, to, memory_order_release);
+        }
+        if (!round) guests_step(guest_now);
     }
 
     if (atomic_load(&load.done)) { free(load.samples); load.samples = NULL; load.at = 0; atomic_store(&load.size, 0); atomic_store(&load.done, false); }
@@ -778,7 +794,7 @@ static long drawn, skipped;
 static double draw_ms, worst_ms;
 
 static void step(void) {
-    mtc_step(app, seconds());
+    mtc_step(app, guest_now = seconds());
     finish_jobs();
     pump();
     free_retired();
@@ -947,13 +963,15 @@ static void mouse(uint32_t kind, double x, double y) {
 }
 
 static void dropped(const char *path) {
-    static const char *const CARTRIDGE[] = { "nes", NULL }, *const DESK[] = { "manticore", NULL };
+    static const char *const CARTRIDGE[] = { "nes", NULL }, *const DESK[] = { "manticore", NULL }, *const GUEST[] = { "pbd", NULL };
     int x, y, left, top;
     double px, py;
     SDL_GetGlobalMouseState(&x, &y);
     SDL_GetWindowPosition(window, &left, &top);
     pixel(x - left, y - top, &px, &py);
     if (ends_with(path, DESK)) open_from(path);
+    // The file is read and tried out on another thread. The box comes when that is done, or the bar says why not.
+    else if (ends_with(path, GUEST)) guests_drop(path, px, py);
     else if (ends_with(path, CARTRIDGE)) { if (mtc_drop_cartridge(app, px, py)) choose_cartridge(path); }
     else if (!reading && mtc_drop_file(app, px, py)) load_sound(path);
     pump();
@@ -1111,10 +1129,77 @@ static void play_offline(double *now, double length) {
     float out[BLOCK * 2];
     static double owed;
     for (double end = *now + length; *now < end; *now += 1.0 / 60) {
-        mtc_step(app, *now);
+        mtc_step(app, guest_now = *now);
         pump();
         for (owed += RATE / 60.0; owed >= BLOCK; owed -= BLOCK) run_block(out);
     }
+}
+
+// Waits until no file of a guest is being read any more. No sound is made meanwhile, so a test gives the same samples each time.
+static void settle(double now) {
+    for (int i = 0; i < 8000; i++) {
+        mtc_step(app, guest_now = now);
+        pump();
+        if (!guests_busy()) break;
+        usleep(1000);
+    }
+    pump();
+}
+
+static int save(const char *file, const uint32_t *px, int w, int h, int k);
+
+static int guest(int count, char **at) {
+    const char *png = at[0], *file = at[2], *desk = count > 3 ? at[3] : "-", *out = count > 4 ? at[4] : NULL;
+    double length = atof(at[1]), now = 100;
+    int w = 640, h = 400;
+    uint32_t *px = calloc(w * h, 4);
+    mtc_step(app, now);
+    mtc_draw(app, w, h, w, px, w * h);
+    begin();
+    settle(now);
+    if (strcmp(file, "-")) { guests_drop(file, 300, 200); settle(now); printf("dropped: guests %d, said \"%s\"\n", guests_alive(), guests_said()); }
+    if (strcmp(desk, "-")) {
+        Text text = {0};
+        bool good = read_bytes(desk, 1 << 20, &text) && mtc_load_patch(app, bytes("test"), 4, bytes(text.at ?: ""), text.size);
+        printf("desk %s\n", good ? "loaded" : "refused");
+        free(text.at);
+        settle(now);
+    }
+    printf("guests %d, said \"%s\"\n", guests_alive(), guests_said());
+    float block[BLOCK * 2], top = 0;
+    uint32_t sum = 2166136261u;
+    double owed = 0, all = 0, slowest = 0;
+    long n = 0;
+    for (double end = now + length; now < end; now += 1.0 / 60) {
+        mtc_step(app, guest_now = now);
+        pump();
+        for (owed += RATE / 60.0; owed >= BLOCK; owed -= BLOCK) {
+            double t = seconds();
+            run_block(block);
+            t = (seconds() - t) * 1000;
+            all += t;
+            // The first blocks build the patches of the desk, which takes longer with or without guests.
+            if (n >= 100 && t > slowest) slowest = t;
+            for (size_t i = 0; i < sizeof block; i++) sum = (sum ^ ((uint8_t *)block)[i]) * 16777619u;
+            for (int i = 0; i < BLOCK * 2; i++) top = MAX(top, fabsf(block[i]));
+            if (++n % 500 == 0) printf("block %ld sound %08x loudest %.9g\n", n, sum, (double)top);
+        }
+    }
+    printf("%ld blocks, failed blocks %ld, one block %.4f ms, slowest after the first hundred %.3f ms\n", n, (long)failed, all / MAX(1, n), slowest);
+    printf("guests %d, said \"%s\"\n", guests_alive(), guests_said());
+    mtc_step(app, guest_now = now);
+    pump();
+    mtc_draw(app, w, h, w, px, w * h);
+    uint32_t seen = 2166136261u;
+    for (int i = 0; i < w * h * 4; i++) seen = (seen ^ ((uint8_t *)px)[i]) * 16777619u;
+    printf("picture %08x\n", seen);
+    if (out) {
+        Text text = { .at = malloc(1 << 20) };
+        text.size = mtc_patch(app, (uint8_t *)text.at, 1 << 20);
+        write_new(out, text.at, text.size);
+        free(text.at);
+    }
+    return save(png, px, w, h, 2);
 }
 
 static uint32_t crc(uint32_t c, const uint8_t *from, size_t size) {
@@ -1316,6 +1401,10 @@ int main(int argc, char **argv) {
     sound = mtc_sound_new(RATE);
     if (!app || !sound) { fputs("the sound engine doesn't start\n", stderr); return 1; }
     const char *mode = argc > 1 ? argv[1] : "";
+    // Where dropped guest devices are kept, beside the cartridges.
+    guests_begin(app, getenv("PUREBLOOD_GUESTS") ?: print("%s/Guests", music_folder));
+    if (!strcmp(mode, "--guest") && argc > 4) return guest(argc - 2, argv + 2);
+    if (!strcmp(mode, "--guest-check") && argc > 2) return guests_check(argv[2], argc > 3 ? atoi(argv[3]) : 4000);
     if (!strcmp(mode, "--shot") && argc > 3) return shot(argv[2], atof(argv[3]), argc - 4, argv + 4);
     if (!strcmp(mode, "--sheet") && argc > 4) return sheet(argv[2], argc - 3, argv + 3);
     if (!strcmp(mode, "--cut") && argc > 3) return cut(argv[2], argv[3], argc > 4 ? argv[4] : NULL);
