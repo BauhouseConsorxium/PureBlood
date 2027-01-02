@@ -39,20 +39,22 @@ pub const DRILL: u64 = 20
 pub const SPRINGS: u64 = 21
 /// Mosquito larvae that play a chip. It is in `jentik.blood`.
 pub const JENTIK: u64 = 22
+/// A device that the player brings along as a file. Its sound, picture and hands are in that file, and `guest.blood` has what the program knows about it.
+pub const GUEST: u64 = 23
 /// How many kinds make or change sound. They come first.
-pub const DEVICES: u64 = 23
+pub const DEVICES: u64 = 24
 // The rest are stickers. They make no sound, and stick to the box that they're dropped on.
-pub const STICKER: u64 = 23
+pub const STICKER: u64 = 24
 /// Of the Jogja Noise Bombing festival.
-pub const JNB: u64 = 24
+pub const JNB: u64 = 25
 /// Of the Bengawan Noise Syndicate.
-pub const BENGAWAN: u64 = 25
+pub const BENGAWAN: u64 = 26
 /// Of Bauhouse Consorxium, who make this program.
-pub const BAUHOUSE: u64 = 26
-pub const KINDS: u64 = 27
+pub const BAUHOUSE: u64 = 27
+pub const KINDS: u64 = 28
 
 @derive(Copy, Eq)
-pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Springs, Jentik, Sticker }
+pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Springs, Jentik, Guest, Sticker }
 
 /// A rotary knob, or a fader if `travel` isn't 0. A fader's place is the top of its slot.
 pub struct Knob {
@@ -91,6 +93,8 @@ pub enum Action {
     /// The console's: clips the wire to a contact of the cartridge, starts the program again, changes the cartridge, gives the computer's
     /// keys to the game, and holds a button of the game pad.
     Clip(u64), Reset, Cartridge, Watch, Pad(u64)
+    /// A part of a guest device that is played by hand, by its number.
+    Guest(u64)
 }
 
 @derive(Copy)
@@ -179,6 +183,24 @@ pub struct Node {
     pub watched: bool
     /// The box that a sticker sticks to.
     pub stuck: Option<u64>
+    /// What only a guest device has.
+    pub guest: Guest
+}
+
+/// Words that the program writes on a guest device, because its file has no letters.
+pub struct Label { pub x: i64, pub y: i64, pub color: u32, pub text: str }
+
+/// What only a guest device has. Its knobs, its jacks and the parts that are played by hand are where every box has them.
+pub struct Guest {
+    /// The SHA-256 of its file, as 64 small hex digits, or nothing for an empty case.
+    pub file: str
+    /// What the file wants to keep in desk files and in the steps of UNDO, in its own words.
+    pub memory: Vec<u8>
+    /// Whether the host runs the file. If not, the box only keeps its place.
+    pub alive: bool
+    /// What the bar says about each part that is played by hand.
+    pub hints: Vec<str>
+    pub labels: Vec<Label>
 }
 
 /// A row of a step sequencer: a slot of the soundbank, and its steps as bits.
@@ -228,7 +250,7 @@ priv fn node(kind: u64, title: str, model: Model, w: i64, h: i64, move knobs: Ve
         kind, serial: 0, title: title.clone(), model, x: 0, y: 0, w, h, knobs, buttons: [], inputs: [], output: .None, on: true, record: false, pressed: .None
         spin: 0.0, turn: 0.0, lid: 0.0, tape: 0, level: 0.0, needle: 0.0, parts: [0.0; 4], mute: [false; 4], held: [], voices: []
         board: Board { formulas: [], which: 0, program: read_formula("").program, why: "", at: 0, one_bit: false, show: 0, clock: 0.0, lights: [0.0; 8], hue: 0.0 }
-        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], larvae: [], clips: 0, pad: 0, cartridge: "", fitted: "", tube: [], unseen: false, crashed: false, pulled: false, watched: false, reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
+        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], larvae: [], clips: 0, pad: 0, cartridge: "", fitted: "", tube: [], unseen: false, crashed: false, pulled: false, watched: false, reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None, guest: Guest { file: "", memory: [], alive: false, hints: [], labels: [] }
     }
 }
 
@@ -420,6 +442,10 @@ pub fn make_node(kind: u64) -> Node {
             n.dots = Vec.filled(GONGS, 0.0)
             n.output = .Some(Spot { x: 239, y: 110 })
             n
+        }
+        GUEST => {
+            // An empty case. `guest.blood` gives it the knobs and jacks of a file.
+            node(kind, "GUEST", .Guest, 62, 94, [])
         }
         STEPPER => {
             let n = node(kind, "SEQUENCER", .Stepper, 212, 150, [])
@@ -785,6 +811,8 @@ pub fn send_knob(mut out: Vec<Message>, n: Node, which: u64) {
             2 => put(mut out, name, "tone", curve(400.0, 16000.0, v))
             _ => put(mut out, name, "level", v)
         }
+        // The host brings the knobs of a guest to its file. Pure Data has none of them.
+        .Guest => out.push(Message { name: "%${guest_letter(which)}${n.serial}", value: v.to_f32() })
         .Sticker => {}
         .Amp => if which == 0 { put(mut out, name, "width", v * 0.8) } else { put(mut out, name, "level", v) }
     }
@@ -898,6 +926,7 @@ pub fn show_knob(n: Node, which: u64) -> str {
     if id == DRILL && which == 2 { return "${round(v * 100.0)}% ${stuff_name(n.mode)}" }
     if id == TALEMPONG && which == 1 { return if free_ring(v) { "FREE" } else { "DAMPED AFTER ${decimal(gong_time(v), 2)} S" } }
     if id == TESLA && which == 0 && n.hold { return "NOT USED" }
+    if id == GUEST && (n.knobs[which].min != 0.0 || n.knobs[which].max != 1.0) { return "${if v < 0.0 { "-" } else { "" }}${decimal(v, 2)}" }
     let hz = if id == TESLA && which == 0 { spark_rate(v) } else if id == TESLA && which == 3 { spark_ring(v) } else if id == DRONE && which == 8 { curve(80.0, 12000.0, v) } else if (id == DELAY || id == TALEMPONG) && which == 2 { curve(400.0, 16000.0, v) } else if (id == NEO || id == JENTIK) && which == 0 { clock_rate(v) } else if id == KEYS && which == 0 { curve(250.0, 6000.0, v) } else if id == WARM && which == 1 { curve(500.0, 7000.0, v) } else if id == MIXER && which < 8 && which % 2 == 0 { curve(200.0, 16000.0, v) } else { 0.0 }
     if hz >= 1000.0 { return "${decimal(hz / 1000.0, 1)} KHZ" }
     if hz > 0.0 { return "${round(hz)} HZ" }

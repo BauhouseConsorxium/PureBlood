@@ -1,0 +1,293 @@
+/// WARM as a guest device: the pedal of PureBlood again, but in a file of its own. The sound is the Pure Data patch of the pedal,
+/// written out sample by sample, and the picture is the pedal's. `docs/guest-devices.md` says what each function is for.
+namespace warm
+
+priv const BLOCK: u64 = 64
+priv const W: i64 = 62
+priv const H: i64 = 94
+/// A pedal that is on, in what it keeps.
+priv const ON: u8 = 1
+
+priv const INK: u32 = 0xff15101a
+priv const WHITE: u32 = 0xfffff7e6
+priv const RED: u32 = 0xffd9483b
+priv const ORANGE: u32 = 0xfff0852d
+priv const GOLD: u32 = 0xfff5c04a
+priv const STEEL0: u32 = 0xff4d5160
+priv const STEEL1: u32 = 0xff7c8294
+priv const STEEL2: u32 = 0xffaab0bd
+priv const STEEL3: u32 = 0xffd8dce0
+/// Five shades of its paint, dark to light.
+priv const PAINT: [u32; 5] = [0xff4a1a1c, 0xff7d2b25, 0xffad4430, 0xffd56b43, 0xfff0a06a]
+
+/// What the host has to know: the case, the knobs, the part for the foot, the jacks, and the words that the host writes on it.
+priv const SAYS: str = "name WARM GUEST\nsize 62 94\nknob HEAT 13 18 0.35 0 1\nknob TONE 31 18 0.55 0 1\nknob VOL 49 18 0.7 0 1\npad 20 66 22 20 Step on it to switch it on or off\nin 4 50\nout 57 50\ntext 14 29 fff7e6 HEAT\ntext 32 29 fff7e6 TONE\ntext 50 29 fff7e6 VOL\ntext 42 64 f0a06a WARM\nabout Distortion, as a guest: the WARM pedal again, in a file of its own. HEAT pushes the sound into a soft ceiling, and TONE takes away what hurts.\n"
+
+/// A number that glides to where it should be in 27 blocks, as `line~` does with 40 ms.
+@derive(Copy)
+priv struct Glide { value: f32, target: f32, step: f32, left: u64 }
+
+priv fn Glide.aim(mut g: Glide, target: f32) {
+    if target == g.target && g.left == 0 && g.value == target { return }
+    if target == g.target && g.left > 0 { return }
+    g.target = target
+    g.left = 27
+    g.step = (target - g.value) / 27.0
+}
+
+pub struct Warm {
+    priv on: bool
+    /// The foot is on the switch.
+    priv down: bool
+    priv drive: Glide
+    priv level: Glide
+    /// What the two filters remember, for the middle and for the side.
+    priv high: [f32; 2]
+    priv low: [f32; 2]
+    /// How much `hip~ 25` keeps, and the factor of `lop~`.
+    priv keep: f32
+    priv turn: f32
+    /// The picture of everything that stands still, and what the last picture showed.
+    priv still: Vec<u32>
+    priv shown: i64
+}
+
+/// From `low` to `high`, with equal steps sounding equal.
+priv fn curve(low: f64, high: f64, v: f64) -> f64 { low * std.f64.pow(high / low, v) }
+
+priv fn clip(x: f32, low: f32, high: f32) -> f32 { if x < low { low } else if x > high { high } else { x } }
+
+/// A number so large or so small that it would slow the processor down.
+priv fn odd(f: f32) -> bool {
+    let bits = f.to_bits()
+    (bits & 0x2000_0000) == ((bits >> 1) & 0x2000_0000)
+}
+
+priv fn Warm.new(rate: f32) -> Warm {
+    let none = Glide { value: 0.0, target: 0.0, step: 0.0, left: 0 }
+    let w = Warm {
+        on: true, down: false, drive: none, level: none, high: [0.0, 0.0], low: [0.0, 0.0]
+        keep: clip((1.0 - 25.0 * (2.0 * 3.14159) / rate.to_f64()).to_f32(), 0.0, 1.0), turn: ((2.0 * 3.14159) / rate.to_f64()).to_f32()
+        still: Vec.filled((W * H).to_u64(), 0), shown: -1
+    }
+    draw_still(mut w.still)
+    w
+}
+
+/// One block: `sound` has 64 frames, left and right in turn, and `out` gets as many.
+priv fn Warm.play(mut w: Warm, knobs: [f32], sound: [f32], mut out: [f32], mut lamps: [f32]) {
+    w.drive.aim(if w.on { curve(1.0, 14.0, knobs[0].to_f64()).to_f32() } else { 1.0 })
+    w.level.aim((knobs[2].to_f64() * 1.2).to_f32())
+    let tone: f32 = if w.on { curve(500.0, 7000.0, knobs[1].to_f64()).to_f32() } else { 9000.0 }
+    let pass = clip(tone * w.turn, 0.0, 1.0)
+    let normal = (0.5 * (1.0 + w.keep).to_f64()).to_f32()
+    let drive = w.drive.value
+    let level = w.level.value
+    let drive_step: f32 = if w.drive.left > 0 { w.drive.step / 64.0 } else { 0.0 }
+    let level_step: f32 = if w.level.left > 0 { w.level.step / 64.0 } else { 0.0 }
+    let loudest: f32 = 0.0
+    for i in 0..BLOCK {
+        // x / (1 + size of x): quiet sound passes, loud peaks are pressed flat.
+        let left = sound[i * 2] * drive
+        let right = sound[i * 2 + 1] * drive
+        let bent_left = left / (std.f32.abs(left) + 1.0)
+        let bent_right = right / (std.f32.abs(right) + 1.0)
+        let both: [f32; 2] = [(bent_left + bent_right) * 0.5, (bent_left - bent_right) * 0.5]
+        let made: [f32; 2] = [0.0, 0.0]
+        for k in 0..2 {
+            // No rumble below 25 Hz, and no treble above the knob.
+            let next = both[k] + w.keep * w.high[k]
+            let clean = if w.keep < 1.0 { normal * (next - w.high[k]) } else { both[k] }
+            w.high[k] = next
+            w.low[k] = pass * clean + (1.0 - pass) * w.low[k]
+            made[k] = w.low[k] * level
+        }
+        out[i * 2] = made[0] + made[1]
+        out[i * 2 + 1] = made[0] - made[1]
+        loudest = std.f32.max(loudest, std.f32.abs(made[0]))
+        drive += drive_step
+        level += level_step
+    }
+    for k in 0..2 {
+        if odd(w.high[k]) || w.keep >= 1.0 { w.high[k] = 0.0 }
+        if odd(w.low[k]) { w.low[k] = 0.0 }
+    }
+    if w.drive.left > 0 {
+        w.drive.left -= 1
+        w.drive.value = if w.drive.left == 0 { w.drive.target } else { w.drive.value + w.drive.step }
+    }
+    if w.level.left > 0 {
+        w.level.left -= 1
+        w.level.value = if w.level.left == 0 { w.level.target } else { w.level.value + w.level.step }
+    }
+    if lamps.len() > 0 { lamps[0] = loudest }
+}
+
+// ---- the picture ----
+
+priv fn box(mut p: [u32], x: i64, y: i64, w: i64, h: i64, color: u32) {
+    for j in std.num.max(0, y)..std.num.min(H, y + h) { for i in std.num.max(0, x)..std.num.min(W, x + w) { p[(j * W + i).to_u64()] = color } }
+}
+
+priv fn soft(mut p: [u32], x: i64, y: i64, w: i64, h: i64, color: u32) {
+    box(mut p, x + 1, y, w - 2, h, color)
+    box(mut p, x, y + 1, w, h - 2, color)
+}
+
+priv fn disc(mut p: [u32], x: i64, y: i64, r: i64, color: u32) {
+    let size = (r.to_f64() + 0.4) * (r.to_f64() + 0.4)
+    for row in 0..r * 2 + 1 {
+        let j = row - r
+        let half = std.f64.sqrt(size - (j * j).to_f64()).to_i64()
+        box(mut p, x - half, y + j, half * 2 + 1, 1, color)
+    }
+}
+
+priv const BAYER: [f64; 16] = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5]
+
+/// Mixes a colour in with an ordered dot pattern. `level` gets a position in the box and answers 0 to 1.
+priv fn dither(mut p: [u32], x: i64, y: i64, w: i64, h: i64, color: u32, level: (f64, f64) -> f64) {
+    for j in 0..h { for i in 0..w { if level(i.to_f64(), j.to_f64()) * 16.0 > BAYER[(((y + j) & 3) * 4 + ((x + i) & 3)).to_u64()] { box(mut p, x + i, y + j, 1, 1, color) } } }
+}
+
+/// A steady random number from 0 to 1.
+@overflow(wrap)
+priv fn grit(a: i64, b: i64) -> f64 {
+    let x = a * 0x1f1f_1f1f + b * 0x3c6e_f372 + 0x5bd1_e995
+    x = (x ^ ((x >> 15) & 0xffff_ffff)) * 0x2c1b_3c6d
+    x = (x ^ ((x >> 12) & 0xffff_ffff)) * 0x297a_2d39
+    x = x ^ ((x >> 15) & 0xffff_ffff)
+    (x & 0xf_ffff).to_f64() / 1048576.0
+}
+
+priv fn round(x: f64) -> i64 { std.f64.floor(x + 0.5).to_i64() }
+
+/// The case of the pedal with its flames. The host draws the knobs, the jacks and the words.
+priv fn draw_still(mut p: [u32]) {
+    let s = PAINT
+    let wide = W - 10
+    soft(mut p, 5, 0, wide, H, INK)
+    soft(mut p, 6, 1, wide - 2, H - 2, s[2])
+    dither(mut p, 7, 2, wide - 4, 50, s[3], { i, j => 0.6 - j / 60.0 - i / 160.0 })
+    dither(mut p, 7, 50, wide - 4, H - 53, s[1], { _, j => j / 60.0 + 0.1 })
+    box(mut p, 7, 1, wide - 5, 1, s[4])
+    box(mut p, 6, 3, 1, H - 7, s[4])
+    box(mut p, W - 7, 3, 1, H - 6, s[0])
+    box(mut p, 7, H - 2, wide - 4, 1, s[0])
+    for i in 0..4i64 {
+        let x = if i % 2 == 0 { 8 } else { W - 10 }
+        let y = if i < 2 { 3 } else { H - 5 }
+        box(mut p, x, y, 2, 2, STEEL3)
+        box(mut p, x + 1, y + 1, 1, 1, STEEL0)
+    }
+    soft(mut p, 11, 37, 40, 24, s[0])
+    box(mut p, 12, 38, 38, 22, INK)
+    dither(mut p, 12, 38, 38, 22, RED, { _, j => (j - 6.0) / 18.0 })
+    dither(mut p, 12, 38, 38, 22, ORANGE, { _, j => (j - 12.0) / 12.0 })
+    for i in 0..38i64 {
+        let flame = 13.0 - std.f64.abs(std.f64.sin(i.to_f64() * 0.42)) * 7.0 * grit(i >> 2, 4) - grit(i, 1) * 3.0
+        let top = std.num.max(38, 60 - round(flame))
+        box(mut p, 12 + i, top, 1, 60 - top, if i % 5 == 0 { GOLD } else { ORANGE })
+    }
+    dither(mut p, 12, 50, 38, 10, GOLD, { _, j => j / 9.0 })
+}
+
+/// The whole picture: the case, and on it the lamp, the sparks and the switch. Answers false if it is the same as the last one.
+priv fn Warm.draw(mut w: Warm, lamps: [f32], time: f64, mut p: [u32]) -> bool {
+    let loud: f64 = if lamps.len() > 0 && w.on { std.f64.clamp(lamps[0].to_f64(), 0.0, 1.0) } else { 0.0 }
+    let sparks: i64 = if loud > 0.001 { 1 + (loud * 7.0).to_i64() } else { 0 }
+    // Sparks change seven times a second.
+    let step: i64 = if sparks > 0 { (time * 7.5).to_i64() % 1000 } else { 0 }
+    let now = step * 64 + sparks * 4 + (if w.on { 2 } else { 0 }) + (if w.down { 1 } else { 0 })
+    if now == w.shown { return false }
+    w.shown = now
+    for i in 0..w.still.len() { p[i] = w.still[i] }
+    if w.on { dither(mut p, 27, 1, 8, 8, RED, { i, j => 0.75 - std.f64.hypot(i - 3.5, j - 3.5) / 5.0 }) }
+    box(mut p, 29, 3, 4, 4, INK)
+    box(mut p, 30, 4, 2, 2, if w.on { RED } else { 0xff4a2226 })
+    if w.on { box(mut p, 30, 4, 1, 1, WHITE) }
+    for k in 0..sparks { box(mut p, 13 + (grit(k, step) * 36.0).to_i64(), 40 + (grit(k + 9, step) * 9.0).to_i64(), 1, 1, if k % 2 == 1 { GOLD } else { ORANGE }) }
+    let down: i64 = if w.down { 1 } else { 0 }
+    disc(mut p, 31, 80, 8, INK)
+    disc(mut p, 31, 79, 7, STEEL1)
+    disc(mut p, 31, 78 + down, 5, STEEL2)
+    disc(mut p, 31, 78 + down, 3, STEEL3)
+    box(mut p, 29, 75 + down, 3, 1, WHITE)
+    true
+}
+
+// ---- what the host calls ----
+
+/// The version of the interface that this file is written for.
+@export("pbd_version")
+pub fn host_version() -> u32 { 1 }
+
+/// Writes what the device says about itself, and answers its size.
+@export("pbd_describe")
+pub fn host_describe(mut text: [u8]) -> u32 {
+    if text.len() < SAYS.len() { return 0 }
+    for i in 0..SAYS.len() { text[i] = SAYS.byte(i) }
+    SAYS.len().to_u32()
+}
+
+/// Makes the device, for so many samples a second. Answers its number for all other calls, or 0.
+@export("pbd_new")
+pub fn host_new(rate: f32) -> u64 {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
+    std.hot.try_box_new_shared<Warm>(Warm.new(rate)).ok() ?? 0
+}
+
+@inline
+priv fn with<R>(device: u64, move other: R, run: (mut Warm) -> R) -> R {
+    let taken = std.hot.try_box_take<Warm>(device)
+    let .Some(w) = move taken else { return other }
+    let answer = run(mut w)
+    let _ = std.hot.try_box_put<Warm>(device, move w)
+    answer
+}
+
+/// Computes 64 frames, left and right in turn. `lamps` are eight numbers for the copy of this device that draws.
+@export("pbd_sound")
+pub fn host_sound(device: u64, knobs: [f32], sound: [f32], mut out: [f32], mut lamps: [f32]) {
+    if knobs.len() < 3 || sound.len() < BLOCK * 2 || out.len() < BLOCK * 2 { return }
+    with(device, (), { mut w => w.play(knobs, sound, mut out, mut lamps) })
+}
+
+/// Draws the device, `0xAARRGGBB` with 0 for a hole. Answers 0 if the picture is the same as the last one.
+@export("pbd_draw")
+pub fn host_draw(device: u64, knobs: [f32], lamps: [f32], time: f64, mut pixels: [u32]) -> u32 {
+    let _ = knobs
+    if pixels.len() < (W * H).to_u64() { return 0 }
+    with(device, 0, { mut w => if w.draw(lamps, time, mut pixels) { 1 } else { 0 } })
+}
+
+/// A hand on a part: 0 is down, 1 is moved, 2 is up. Here the only part is the switch.
+@export("pbd_hand")
+pub fn host_hand(device: u64, part: u32, x: i32, y: i32, phase: u32) {
+    let _ = (part, x, y)
+    with(device, (), { mut w =>
+        if phase == 0 { w.on = !w.on }
+        w.down = phase < 2
+    })
+}
+
+/// Writes what the device has to keep, and answers its size.
+@export("pbd_save")
+pub fn host_save(device: u64, mut memory: [u8]) -> u32 {
+    if memory.len() < 1 { return 0 }
+    with(device, 0, { mut w =>
+        // A pedal that is on is how it leaves the factory, and that needs no words.
+        if w.on { return 0 }
+        memory[0] = 0
+        1
+    })
+}
+
+/// Goes back to what was kept. Nothing is how the device leaves the factory.
+@export("pbd_load")
+pub fn host_load(device: u64, memory: [u8]) {
+    with(device, (), { mut w =>
+        w.on = memory.len() == 0 || memory[0] == ON
+        w.down = false
+    })
+}

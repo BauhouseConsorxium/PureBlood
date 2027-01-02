@@ -1,0 +1,5 @@
+/// WARM as a guest device for PureBlood: one file that any host of guest devices can run. `../build.sh` makes `warm.pbd` of it.
+Package {
+    name: "warm"
+    ffi: Ffi { symbols: ["pbd_*"] }
+}

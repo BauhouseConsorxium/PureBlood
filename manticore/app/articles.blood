@@ -26,6 +26,7 @@ pub fn article(kind: u64) -> Article {
         SPRINGS => about_springs()
         JENTIK => about_jentik()
         CONSOLE => about_console()
+        GUEST => about_guest()
         STICKER => about_fest()
         JNB => about_jogja()
         BENGAWAN => about_bengawan()
@@ -635,6 +636,33 @@ priv fn about_console() -> Article {
             dial(0, "The clock. Slower is lower, and the game runs slower too.")
             dial(3, "How loud the television is.")
             push_on("Cartridge", "Click the board for your own .nes file. Click the television to play.")
+        ]
+    }
+}
+
+priv fn about_guest() -> Article {
+    Article {
+        short: "A device that somebody else wrote. It comes as a small file: drop it on the desk, and it stands there like the others."
+        facts: [fact("Family", "Plug-in, extension, module"), fact("Born", "1996, as a plug-in for a studio program"), fact("People", "Everybody who writes one"), fact("Hear it", "Drop a .pbd file on the desk")]
+        parts: [
+            fact("What it is", "A guest has its own sound, its own picture and its own parts to play. All of that is in one file, as a small program. PureBlood gives it sound, 64 samples at a time, and gets sound back. It also asks it for its picture.")
+            fact("Where it comes from", "Studio programs used to have only the effects that their makers gave them. In 1996 Steinberg put plug-ins into Cubase VST and told others how to write them. Since then, most music programs take devices by other people.")
+            fact("On stage", "A plug-in can do anything on your computer, and a bad one stops the whole show. A guest here is shut in: it sees its sound and its knobs, and no file, no network and no other box. The format of the file is WebAssembly, which all large browsers have run since 2017.")
+            fact("Try this", "Take the empty case from the tray, and drop a .pbd file on it. Then cable KEYS into it, and it into the AMP. Save the desk: the file of the guest stays with this computer.")
+        ]
+        words: [fact("Plug-in", "A part that is added to a program later, by somebody else"), fact("Sandbox", "A closed room for a program that nobody has checked"), fact("Block", "A short piece of sound that is worked on at once. Here 64 samples")]
+        also: [WARM, NEO, CONSOLE]
+        cards: [
+            card("In", .Sine, "Sound from the cable comes in, left and right.")
+            card("Hand over", .Steps, "It is cut into pieces of 64 samples for the guest.")
+            card("The guest", .Hot, "Its program makes new sound of each piece, whatever its writer wanted.")
+            card("Check", .Flat, "Nothing too loud and nothing broken gets back on the cable.")
+        ]
+        again: .None
+        like: "It is like a guest musician at your table. They bring their own instrument and play it their way, but they use your mixer, and they don't open your bag."
+        controls: [
+            push_on("The case", "Empty until a file is dropped on it. A desk that was saved with a guest shows its case, and it wakes up when its file comes.")
+            push_on("Its parts", "Knobs, jacks and everything else are what the file says. The bar at the bottom tells what each one does.")
         ]
     }
 }

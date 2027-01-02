@@ -1,0 +1,474 @@
+/// A guest device: a box whose sound, picture and hands are in a file that the player brings along. The host runs that file, and
+/// this program never does. Here is what the program knows: the parts that a file describes, the case that stands in while the
+/// file is missing, and the errands for the host. `docs/guest-devices.md` has the interface and its limits.
+namespace manticore
+
+/// The version of the interface between a file and its host. A file with another number is refused.
+pub const GUEST_INTERFACE: u64 = 1
+/// The most that a file may say about itself, in bytes and in lines, and the longest line.
+pub const GUEST_TEXT: u64 = 8192
+priv const GUEST_LINES: u64 = 96
+priv const GUEST_LINE: u64 = 300
+/// The largest and the smallest case, in pixels.
+pub const GUEST_WIDE: i64 = 300
+pub const GUEST_HIGH: i64 = 200
+priv const GUEST_SMALL: i64 = 40
+/// How many knobs, parts for the hand and labels a guest may have. It has one IN jack at most, and one OUT jack.
+pub const GUEST_KNOBS: u64 = 16
+pub const GUEST_PADS: u64 = 16
+priv const GUEST_LABELS: u64 = 24
+/// How many bytes a guest may keep in a desk file.
+pub const GUEST_MEMORY: u64 = 256
+/// How many kinds of guests the program remembers at once.
+priv const GUEST_MODULES: u64 = 64
+/// Errands that no host fetches don't pile up for ever.
+priv const GUEST_WAITING: u64 = 2048
+
+/// What a file says about itself, once it has been checked. `why` is empty if it can be used.
+pub struct Module {
+    pub file: str
+    /// Its parts, as `Node.take_part` reads them and desk files keep them.
+    pub parts: Vec<str>
+    /// A few sentences for the page about it.
+    pub about: str
+    pub why: str
+}
+
+priv fn plain_text(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) < 32 || text.byte(i) > 126 { return false } }
+    true
+}
+
+/// Whether a text is the SHA-256 of a file, as 64 small hex digits.
+pub fn good_hash(text: str) -> bool { text.len() == 64 && std.enc.is_lower_hex(text) }
+
+/// A whole number from `low` to `high`, or nothing.
+priv fn whole(word: str, low: i64, high: i64) -> Option<i64> {
+    let .Some(v) = real(word) else { return .None }
+    if v != std.f64.floor(v) || v < low.to_f64() || v > high.to_f64() { return .None }
+    .Some(v.to_i64())
+}
+
+/// What a line says after its first `count` words.
+priv fn rest_of(line: str, words: [str], count: u64) -> str {
+    let head = count
+    for i in 0..count { head += words[i].len() }
+    if line.len() > head { line[head..].clone() } else { "" }
+}
+
+/// A colour as six hex digits, red first.
+priv fn color_of(word: str) -> Option<u32> {
+    if word.len() != 6 { return .None }
+    let c: u32 = 0xff
+    for i in 0..6 {
+        let .Some(v) = std.enc.hex_nibble(word.byte(i)) else { return .None }
+        c = c << 4 | v.to_u32()
+    }
+    .Some(c)
+}
+
+priv fn color_word(c: u32) -> str {
+    let bytes: [u8; 3] = [(c >> 16 & 255).to_u8(), (c >> 8 & 255).to_u8(), (c & 255).to_u8()]
+    std.enc.hex_str(bytes)
+}
+
+/// Takes in one line about a part of a guest's case. Answers false, and changes nothing, if the line makes no sense or is too much.
+/// A file and a desk file both say it in these words, and neither is trusted.
+pub fn Node.take_part(mut n: Node, line: str) -> bool {
+    if n.kind != GUEST || line.len() > GUEST_LINE || !plain_text(line) { return false }
+    let words = line.split(" ")
+    let count = words.len()
+    match words[0] {
+        "name" => {
+            let name = rest_of(line, words, 1)
+            if name.is_empty() || name.len() > 24 || name.trim().len() != name.len() { return false }
+            n.title = name.upper()
+            true
+        }
+        // The size comes before everything that has a place.
+        "size" => {
+            if count != 3 || !n.knobs.is_empty() || !n.buttons.is_empty() || !n.inputs.is_empty() || n.output is .Some(_) || !n.guest.labels.is_empty() { return false }
+            let .Some(w) = whole(words[1], GUEST_SMALL, GUEST_WIDE) else { return false }
+            let .Some(h) = whole(words[2], GUEST_SMALL, GUEST_HIGH) else { return false }
+            n.w = w
+            n.h = h
+            true
+        }
+        "knob" => {
+            if count != 7 || n.knobs.len() >= GUEST_KNOBS || words[1].is_empty() || words[1].len() > 9 { return false }
+            let .Some(x) = whole(words[2], 8, n.w - 9) else { return false }
+            let .Some(y) = whole(words[3], 8, n.h - 9) else { return false }
+            let .Some(start) = real(words[4]) else { return false }
+            let .Some(min) = real(words[5]) else { return false }
+            let .Some(max) = real(words[6]) else { return false }
+            if !(min < max) || start < min || start > max || min < -1000000.0 || max > 1000000.0 { return false }
+            n.knobs.push(Knob { label: words[1].upper(), x, y, value: start, start, min, max, travel: 0 })
+            true
+        }
+        "pad" => {
+            if count < 5 || n.buttons.len() >= GUEST_PADS { return false }
+            let .Some(x) = whole(words[1], 0, n.w - 4) else { return false }
+            let .Some(y) = whole(words[2], 0, n.h - 4) else { return false }
+            let .Some(w) = whole(words[3], 4, n.w - x) else { return false }
+            let .Some(h) = whole(words[4], 4, n.h - y) else { return false }
+            let hint = rest_of(line, words, 5)
+            if hint.len() > 80 { return false }
+            n.buttons.push(Button { action: .Guest(n.buttons.len()), x, y, w, h })
+            n.guest.hints.push(hint.upper())
+            true
+        }
+        "in" | "out" => {
+            if count != 3 { return false }
+            let .Some(x) = whole(words[1], 4, n.w - 5) else { return false }
+            let .Some(y) = whole(words[2], 4, n.h - 5) else { return false }
+            if words[0] == "in" {
+                if !n.inputs.is_empty() { return false }
+                n.inputs.push(Spot { x, y })
+            } else {
+                if n.output is .Some(_) { return false }
+                n.output = .Some(Spot { x, y })
+            }
+            true
+        }
+        "text" => {
+            if count < 5 || n.guest.labels.len() >= GUEST_LABELS { return false }
+            let .Some(x) = whole(words[1], 0, n.w - 1) else { return false }
+            let .Some(y) = whole(words[2], 0, n.h - 1) else { return false }
+            let .Some(color) = color_of(words[3]) else { return false }
+            let text = rest_of(line, words, 4)
+            if text.is_empty() || text.len() > 40 { return false }
+            n.guest.labels.push(Label { x, y, color, text: text.upper() })
+            true
+        }
+        _ => false
+    }
+}
+
+/// The parts of a guest's case, in the words of `Node.take_part`.
+pub fn guest_parts(n: Node) -> Vec<str> {
+    let out: Vec<str> = ["name ${n.title}", "size ${n.w} ${n.h}"]
+    for k in n.knobs { out.push("knob ${k.label} ${k.x} ${k.y} ${k.start} ${k.min} ${k.max}") }
+    for i in 0..n.buttons.len() {
+        let b = n.buttons[i]
+        out.push("pad ${b.x} ${b.y} ${b.w} ${b.h}${if n.guest.hints[i].is_empty() { "" } else { " " }}${n.guest.hints[i]}")
+    }
+    for s in n.inputs { out.push("in ${s.x} ${s.y}") }
+    if n.output is .Some(s) { out.push("out ${s.x} ${s.y}") }
+    for l in n.guest.labels { out.push("text ${l.x} ${l.y} ${color_word(l.color)} ${l.text}") }
+    out
+}
+
+/// Reads what a file says about itself. `file` is its SHA-256.
+pub fn read_module(file: str, text: str) -> Module {
+    let m = Module { file: file.clone(), parts: [], about: "", why: "" }
+    if !good_hash(file) {
+        m.why = "ITS NUMBER IS WRONG"
+        return m
+    }
+    if text.len() > GUEST_TEXT {
+        m.why = "IT SAYS TOO MUCH ABOUT ITSELF"
+        return m
+    }
+    let lines = text.replace("\r", "").split("\n")
+    if lines.len() > GUEST_LINES {
+        m.why = "IT SAYS TOO MUCH ABOUT ITSELF"
+        return m
+    }
+    let n = make_node(GUEST)
+    let named = false
+    for i in 0..lines.len() {
+        if lines[i].is_empty() { continue }
+        let good = if lines[i].starts_with("about ") {
+            let first = m.about.is_empty()
+            if first && lines[i].len() <= 246 && plain_text(lines[i]) { m.about = lines[i][6..].trim().clone() }
+            first && !m.about.is_empty()
+        } else { n.take_part(lines[i]) }
+        if !good {
+            m.why = "LINE ${i + 1} OF WHAT IT SAYS ABOUT ITSELF IS WRONG"
+            return m
+        }
+        if lines[i].starts_with("name ") { named = true }
+    }
+    if !named { m.why = "IT HAS NO NAME" }
+    m.parts = guest_parts(n)
+    m
+}
+
+/// A new box for a file, with its knobs where the file left them.
+pub fn Module.node(m: Module) -> Node {
+    let n = make_node(GUEST)
+    for line in m.parts { let _ = n.take_part(line) }
+    n.guest.file = m.file.clone()
+    n
+}
+
+/// The letter of a knob in a message for the host: `%c7` is the third knob of box 7.
+pub fn guest_letter(which: u64) -> str {
+    let letters: [str; 16] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]
+    letters[which % 16].clone()
+}
+
+// ---- the box on the desk ----
+
+/// The living box of a guest with this serial number.
+priv fn guest_box(a: App, serial: u64) -> Option<u64> {
+    for id in a.order { if a.nodes[id].kind == GUEST && a.nodes[id].serial == serial { return .Some(id) } }
+    .None
+}
+
+priv fn known_module(a: App, file: str) -> Option<u64> {
+    for i in 0..a.modules.len() { if a.modules[i].file == file { return .Some(i) } }
+    .None
+}
+
+priv fn App.ask_host(mut a: App, errand: str) {
+    if a.guest_out.len() >= GUEST_WAITING { let _ = a.guest_out.remove(0) catch { NotFound {} => return } }
+    a.guest_out.push(errand.clone())
+}
+
+/// The oldest errand for the host, or nothing: `open SERIAL FILE`, `close SERIAL`, `hand SERIAL PART X Y PHASE` and
+/// `load SERIAL HEX`. Knobs go with the numbers for the sound engine, as `%c7`.
+pub fn App.next_guest_errand(mut a: App) -> str {
+    if a.guest_out.is_empty() { return "" }
+    a.guest_out.remove(0) ?? ""
+}
+
+/// A box of a guest came on the desk. Until the host says that its file runs, its case stands in.
+pub fn App.guest_opened(mut a: App, id: u64) {
+    a.nodes[id].guest.alive = false
+    a.faces.insert(a.nodes[id].serial, draw_still(a.nodes[id]))
+    if !a.nodes[id].guest.file.is_empty() { a.ask_host("open ${a.nodes[id].serial} ${a.nodes[id].guest.file}") }
+}
+
+/// It went away, and the host can let go of what runs for it.
+pub fn App.guest_closed(mut a: App, id: u64) {
+    let serial = a.nodes[id].serial
+    let _ = a.faces.remove(serial)
+    a.nodes[id].guest.alive = false
+    a.ask_host("close $serial")
+}
+
+/// The host has checked a file, and this is what the file says about itself. Answers false, with a notice, if that is no good.
+pub fn App.take_module(mut a: App, file: str, text: str) -> bool {
+    a.touched = true
+    let m = read_module(file, text)
+    if !m.why.is_empty() {
+        a.notice = "CAN'T USE THIS DEVICE: ${m.why}"
+        return false
+    }
+    if known_module(a, file) is .Some(_) { return true }
+    if a.modules.len() >= GUEST_MODULES {
+        a.notice = "CAN'T USE THIS DEVICE: THERE ARE TOO MANY KINDS OF GUESTS. LOAD THE PAGE AGAIN"
+        return false
+    }
+    a.modules.push(move m)
+    true
+}
+
+/// The file of a module that `take_module` has was dropped at a pixel. Boxes that wait for it come alive. If there are none,
+/// a new box comes where it was dropped, and an empty case there makes room for it.
+pub fn App.drop_guest(mut a: App, file: str, x: f64, y: f64) -> bool {
+    a.touched = true
+    let .Some(k) = known_module(a, file) else { return false }
+    if !a.started || a.preparing || a.cutting || a.banking || a.browsing || a.sheet is .Some(_) {
+        a.notice = "GO TO THE DESK FIRST, AND DROP THE DEVICE THERE"
+        return false
+    }
+    let waiting = false
+    for id in a.order.clone() {
+        if a.nodes[id].kind != GUEST || a.nodes[id].guest.file != file || a.nodes[id].guest.alive { continue }
+        a.ask_host("open ${a.nodes[id].serial} $file")
+        waiting = true
+    }
+    if waiting { return true }
+    a.begin(.Single)
+    let n = a.modules[k].node()
+    let o = a.offset()
+    let px = x.to_i64() - o.x
+    let py = y.to_i64() - o.y
+    n.x = px - n.w / 2
+    n.y = py - n.h / 2
+    for id in a.order.clone() {
+        let m: view Node = a.nodes[id]
+        if m.kind != GUEST || !m.guest.file.is_empty() || px < m.x || py < m.y || px >= m.x + m.w || py >= m.y + m.h { continue }
+        n.x = m.x
+        n.y = m.y
+        a.remove_box(id)
+        break
+    }
+    let count: u64 = 0
+    for id in a.order { if !is_sticker(a.nodes[id].kind) { count += 1 } }
+    if count >= MOST {
+        a.notice = "THE DESK IS FULL: PUT A BOX AWAY FIRST"
+        return false
+    }
+    n.x = table_fit(a.tables, std.num.max(0 - a.centre().x, n.x), n.w)
+    n.y = std.num.max(0 - o.y, std.num.min(a.tray_top() - n.h - 2, n.y))
+    let title = n.title.clone()
+    let _ = a.put_box(move n)
+    a.notice = "$title IS ON THE DESK.  I OVER IT: READ ABOUT IT"
+    true
+}
+
+/// The host runs the file of this box now, or with `alive` false, it doesn't any more.
+pub fn App.guest_ready(mut a: App, serial: u64, alive: bool) {
+    let .Some(id) = guest_box(a, serial) else { return }
+    a.touched = true
+    a.base_old = true
+    if !alive {
+        a.nodes[id].guest.alive = false
+        a.faces.insert(serial, draw_still(a.nodes[id]))
+        return
+    }
+    let .Some(k) = known_module(a, a.nodes[id].guest.file) else { return }
+    // A desk file can say anything about the parts. The file of the device knows better.
+    if std.text.join(guest_parts(a.nodes[id]), "\n") != std.text.join(a.modules[k].parts, "\n") { a.fit_guest(id, k) }
+    a.nodes[id].guest.alive = true
+    a.faces.insert(serial, draw_still(a.nodes[id]))
+    send_settings(mut a.out, a.nodes[id])
+    if !a.nodes[id].guest.memory.is_empty() { a.ask_host("load $serial ${std.enc.hex_str(a.nodes[id].guest.memory)}") }
+}
+
+/// Gives a box the parts that its file has, and takes away the cables that have no jack any more.
+priv fn App.fit_guest(mut a: App, id: u64, k: u64) {
+    let n = a.modules[k].node()
+    let old: view Node = a.nodes[id]
+    n.serial = old.serial
+    n.x = old.x
+    n.y = old.y
+    n.guest.memory = old.guest.memory.clone()
+    if n.knobs.len() == old.knobs.len() { for i in 0..n.knobs.len() { n.knobs[i].value = std.f64.clamp(old.knobs[i].value, n.knobs[i].min, n.knobs[i].max) } }
+    a.nodes[id] = move n
+    let i: u64 = 0
+    while i < a.cables.len() {
+        let c = a.cables[i]
+        let lost = (c.to == id && c.port >= a.nodes[id].inputs.len()) || (c.from == id && a.nodes[id].output is .None)
+        if lost { let _ = a.unplug(i) } else { i += 1 }
+    }
+    a.follow_plugs()
+    a.history.due = true
+}
+
+/// What the file of a box wants to keep, after the player did something with it.
+pub fn App.guest_state(mut a: App, serial: u64, memory: [u8]) {
+    let .Some(id) = guest_box(a, serial) else { return }
+    if memory.len() > GUEST_MEMORY || a.nodes[id].guest.memory.view_of() == memory { return }
+    a.nodes[id].guest.memory = memory.to_vec()
+    a.history.due = true
+    a.touched = true
+}
+
+/// The picture that the file of a box has drawn, as wide and high as its case. 0 is a hole, where the desk shows.
+pub fn App.guest_picture(mut a: App, serial: u64, pixels: [u32]) {
+    let .Some(id) = guest_box(a, serial) else { return }
+    let n: view Node = a.nodes[id]
+    if !n.guest.alive || pixels.len() != (n.w * n.h).to_u64() { return }
+    let p = Picture.new(n.w, n.h)
+    for i in 0..pixels.len() { p.px[i] = if pixels[i] == 0 { 0 } else { pixels[i] | 0xff000000 } }
+    draw_guest_parts(mut p, n)
+    // The desk below is drawn again only if the holes are at other places.
+    let same = false
+    if a.faces.get_view(serial) is .Some(old) {
+        same = old.picture.px.len() == p.px.len()
+        if same { for i in 0..p.px.len() { if (p.px[i] == 0) != (old.picture.px[i] == 0) { same = false } } }
+    }
+    a.faces.insert(serial, Stamp.new(move p))
+    if !same { a.base_old = true }
+    a.touched = true
+}
+
+/// A hand on a part of a guest: 0 is down, 1 is moved and 2 is up. The place is counted from the corner of the case.
+pub fn App.guest_hand(mut a: App, id: u64, part: u64, x: i64, y: i64, phase: u64) {
+    if !a.nodes[id].guest.alive { return }
+    a.ask_host("hand ${a.nodes[id].serial} $part ${x - a.nodes[id].x} ${y - a.nodes[id].y} $phase")
+}
+
+/// The colour of a box's picture at a place in it, or 0 where it has a hole.
+pub fn App.still_pixel(a: App, id: u64, u: i64, v: i64) -> u32 {
+    let n: view Node = a.nodes[id]
+    if u < 0 || v < 0 || u >= n.w || v >= n.h { return 0 }
+    if n.kind == GUEST {
+        if a.faces.get_view(n.serial) is .Some(face) { if face.picture.w == n.w && face.picture.h == n.h { return face.picture.px[(v * n.w + u).to_u64()] } }
+        return INK
+    }
+    a.stills[n.kind].picture.px[(v * n.w + u).to_u64()]
+}
+
+/// Draws the still part of a box.
+pub fn App.stamp_still(a: App, mut p: Picture, id: u64) {
+    let n: view Node = a.nodes[id]
+    if n.kind == GUEST {
+        if a.faces.get_view(n.serial) is .Some(face) { p.stamp(face, n.x, n.y) }
+        return
+    }
+    p.stamp(a.stills[n.kind], n.x, n.y)
+}
+
+/// The page about a guest says what its file says about itself.
+pub fn App.guest_sheet(a: App, mut sheet: Sheet, id: u64) {
+    if a.nodes[id].kind != GUEST { return }
+    let .Some(k) = known_module(a, a.nodes[id].guest.file) else { return }
+    sheet.sample.title = a.nodes[id].title.clone()
+    if !a.modules[k].about.is_empty() { sheet.article.short = a.modules[k].about.clone() }
+}
+
+// ---- the picture ----
+
+/// What the program draws on the picture of a guest: its words, its jacks and the knobs.
+priv fn draw_guest_parts(mut p: Picture, n: Node) {
+    for l in n.guest.labels { p.centered(l.text, l.x, l.y, l.color) }
+    for s in n.inputs { jack(mut p, s.x, s.y) }
+    if n.output is .Some(s) { jack(mut p, s.x, s.y) }
+    for k in n.knobs { knob_base(mut p, k, skin(GUEST)[4]) }
+}
+
+/// The case that stands in for a guest: empty, or waiting for its file. The knobs come on top by themselves.
+priv fn still_guest(mut p: Picture, n: Node) {
+    let c = skin(GUEST)
+    p.soft(0, 0, n.w, n.h, INK)
+    p.soft(1, 1, n.w - 2, n.h - 2, c[1])
+    p.dither(2, 2, n.w - 4, n.h - 4, c[2], { i, j => 0.55 - (i + j) / (n.w + n.h).to_f64() })
+    p.box(3, 1, n.w - 6, 1, c[3])
+    p.box(3, n.h - 2, n.w - 6, 1, c[0])
+    // A slot for the file, with tape across it.
+    let y = n.h / 2 - 16
+    p.soft(n.w / 2 - 19, y, 38, 9, INK)
+    p.box(n.w / 2 - 17, y + 2, 34, 5, 0xff0c0a0e)
+    p.box(n.w / 2 - 17, y + 6, 34, 1, c[0])
+    for i in ZERO..4 {
+        let x = if i % 2 == 0 { 4 } else { n.w - 6 }
+        p.box(x, if i < 2 { 4 } else { n.h - 6 }, 2, 2, STEEL3)
+    }
+    p.centered(fitting(n.title, n.w - 8), n.w / 2 + 1, 6, CREAM)
+    let lines: [str; 2] = if n.guest.file.is_empty() { ["DROP A", ".PBD FILE"] } else if n.guest.alive { ["WAKING", "UP"] } else { ["DROP ITS", "FILE HERE"] }
+    for i in 0..2 { p.centered(lines[i], n.w / 2 + 1, y + 13 + i.to_i64() * 8, c[4]) }
+    for s in n.inputs { jack(mut p, s.x, s.y) }
+    if n.output is .Some(s) { jack(mut p, s.x, s.y) }
+}
+
+/// Only the knobs move, and `draw_moving` has them. What the file draws comes as a new still picture.
+priv fn moving_guest(mut p: Picture, n: Node, step: i64) {
+    let _ = step
+    if n.guest.alive || n.guest.file.is_empty() { return }
+    // The lamp of a case that waits.
+    let on = step / 15 % 2 == 0
+    p.box(n.w / 2 - 2, n.h / 2 - 13, 4, 3, if on { RED } else { 0xff4a2226 })
+}
+
+/// Around its middle, for the tool tray: 36 pixels wide and 28 high.
+priv fn icon_guest(mut p: Picture, x: i64, y: i64) {
+    let c = skin(GUEST)
+    p.box(x - 8, y - 11, 20, 28, INK)
+    p.soft(x - 11, y - 15, 20, 28, INK)
+    p.box(x - 10, y - 14, 18, 26, c[2])
+    p.box(x - 10, y - 14, 18, 1, c[4])
+    p.box(x - 10, y + 11, 18, 1, c[0])
+    p.box(x - 8, y - 9, 14, 5, INK)
+    p.box(x - 7, y - 8, 12, 3, 0xff0c0a0e)
+    // A file on its way in.
+    p.box(x - 5, y - 2, 9, 11, INK)
+    p.box(x - 4, y - 1, 7, 9, CREAM)
+    p.box(x - 3, y + 1, 5, 1, c[1])
+    p.box(x - 3, y + 3, 5, 1, c[1])
+    p.box(x - 3, y + 5, 3, 1, c[1])
+}

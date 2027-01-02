@@ -141,7 +141,7 @@ priv fn App.pixel_of(a: App, id: u64, x: f64, y: f64) -> u32 {
     let n: view Node = a.nodes[id]
     let u = std.f64.floor(x).to_i64() - n.x
     let v = std.f64.floor(y).to_i64() - n.y
-    if u < 0 || v < 0 || u >= n.w || v >= n.h { 0 } else { a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] }
+    a.still_pixel(id, u, v)
 }
 
 /// The colour of a table at a place in play mode.

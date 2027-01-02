@@ -1,0 +1,436 @@
+namespace manticore
+
+/// The SHA-256 of a file that isn't there, and what such a file would say about itself.
+priv const GUEST_FILE: str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+priv const GUEST_SAYS: str = "name Warm guest\nsize 62 94\nknob HEAT 13 18 0.35 0 1\nknob TONE 31 18 0.55 0 1\nknob CUT 49 18 700 20 9000\npad 20 66 22 20 Switch it on or off\nin 4 50\nout 57 50\ntext 31 30 f0a06a Warm\nabout A fuzz box that came as a file.\n"
+
+/// An empty desk, and the sound engine for it.
+priv fn bare_desk(mut s: Sound) -> App {
+    let a = App.new()
+    a.step(1.0)
+    let _ = a.draw(DESK_W, DESK_H)
+    a.start()
+    let _ = a.key('A', true)
+    let _ = a.key('A', false)
+    a.act(.Clear)
+    a.act(.Clear)
+    let _ = play(mut a, mut s, 20)
+    a
+}
+
+/// The same with a guest between KEYS and the AMP. Answers the desk and the box of the guest.
+priv fn guest_desk(mut s: Sound) -> (App, u64) {
+    let a = bare_desk(mut s)
+    assert a.take_module(GUEST_FILE, GUEST_SAYS)
+    assert a.drop_guest(GUEST_FILE, 300.0, 120.0)
+    let id = a.order[0]
+    let keys = a.add_box(KEYS, 10, 238)
+    let amp = a.add_box(AMP, 460, 60)
+    assert a.connect(keys, id, 0, 1)
+    assert a.connect(id, amp, 0, 0)
+    a.settle()
+    (a, id)
+}
+
+/// All errands for the host that wait, one in each line.
+priv fn errands(mut a: App) -> str {
+    let out = ""
+    loop {
+        let next = a.next_guest_errand()
+        if next.is_empty() { return out }
+        out.push("$next\n")
+    }
+}
+
+/// Runs both for some blocks as a host does that runs the file of a guest: here that file makes everything `gain` times as loud,
+/// or with `broken`, gives back what is no sound at all. Answers the loudest sample of the last 600 blocks.
+priv fn play_guest(mut a: App, mut s: Sound, serial: u64, blocks: u64, gain: f32, broken: bool = false) -> f32 {
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let line: Vec<f32> = Vec.filled(128, 0.0)
+    let wrong: [f32; 4] = [std.f32.NAN, std.f32.INFINITY, -1.0e30, 1.0e30]
+    let loud: f32 = 0.0
+    let start = s.engine.time / (pd.UNITS_PER_MSEC * 1000.0)
+    for block in 0..blocks {
+        a.step(start + block.to_f64() * 64.0 / 44100.0)
+        pass_on(mut a, mut s)
+        if s.guest_send(serial, mut line) {
+            for i in 0..128 { line[i] = if broken { wrong[(i + block) % 4] } else { line[i] * gain } }
+            assert s.guest_take(serial, line)
+        }
+        s.tick(silence, mut out)
+        for x in out { assert x >= -8.0 && x <= 8.0 }
+        if block + 600 > blocks { for x in out { loud = std.num.max(loud, std.num.max(x, 0.0 - x)) } }
+    }
+    loud
+}
+
+test "what a file says about itself becomes a case with its parts" {
+    let m = read_module(GUEST_FILE, GUEST_SAYS)
+    assert m.why.is_empty()
+    assert m.about == "A fuzz box that came as a file."
+    let n = m.node()
+    assert n.kind == GUEST && n.title == "WARM GUEST" && n.w == 62 && n.h == 94 && n.guest.file == GUEST_FILE
+    assert n.knobs.len() == 3 && n.knobs[2].label == "CUT" && n.knobs[2].value == 700.0 && n.knobs[2].max == 9000.0
+    assert n.buttons.len() == 1 && n.guest.hints[0] == "SWITCH IT ON OR OFF"
+    assert n.buttons[0].action is .Guest(0)
+    assert n.inputs.len() == 1 && n.output is .Some(_)
+    assert n.guest.labels.len() == 1 && n.guest.labels[0].color == 0xfff0a06a && n.guest.labels[0].text == "WARM"
+    // Said again in the words of a desk file, it is the same.
+    let again = read_module(GUEST_FILE, std.text.join(m.parts, "\n"))
+    assert again.why.is_empty() && std.text.join(again.parts, "\n") == std.text.join(m.parts, "\n")
+    // Nothing but a name is needed.
+    assert read_module(GUEST_FILE, "name X").why.is_empty()
+    assert show_knob(n, 0) == "35%" && show_knob(n, 2) == "700.00"
+}
+
+test "a file that says nonsense about itself is refused" {
+    let long = "name "
+    for _ in 0..40 { long.push("ABCDEFGH") }
+    let many = "name X\n"
+    for i in 0..GUEST_KNOBS + 1 { many.push("knob K$i 20 20 0 0 1\n") }
+    let pads = "name X\n"
+    for _ in 0..GUEST_PADS + 1 { pads.push("pad 0 0 8 8\n") }
+    let huge = "name X\n"
+    for _ in 0..GUEST_TEXT / 10 { huge.push("text 9 9 ffffff ABC\n") }
+    let bad: [str; 30] = [
+        "", "size 62 94", "name", "name  X", long, "name X\nsize 62", "name X\nsize 10 94", "name X\nsize 62 2000", "name X\nsize 62.5 94", "name X\nsize nan 94"
+        "name X\nknob A 20 20 0 0 1\nsize 62 94", "name X\nknob A 2 20 0 0 1", "name X\nknob A 20 200 0 0 1", "name X\nknob A 20 20 2 0 1", "name X\nknob A 20 20 0 1 1"
+        "name X\nknob A 20 20 0 0 inf", "name X\nknob A 20 20 0 0 1e30", "name X\nknob TOOLONGNAME 20 20 0 0 1", "name X\nknob A 20 20 0 0", "name X\npad 0 0 100 8"
+        "name X\npad -1 0 8 8", "name X\npad 0 0 2 8", "name X\nin 4 50\nin 4 60", "name X\nout 60 50", "name X\nout 50 50\nout 50 60", "name X\ntext 9 9 red ABC"
+        "name X\ntext 9 9 ffffff", "name X\nabout one\nabout two", "name X\nname \u{7}", "name X\nfly 1 2"
+    ]
+    for text in bad { assert !read_module(GUEST_FILE, text).why.is_empty() }
+    for text in [many, pads, huge] { assert !read_module(GUEST_FILE, text).why.is_empty() }
+    // The number of the file is 64 small hex digits.
+    for file in ["", "abc", GUEST_FILE.upper(), "${GUEST_FILE}0", "zz112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"] { assert !read_module(file, GUEST_SAYS).why.is_empty() }
+    let a = App.new()
+    assert !a.take_module(GUEST_FILE, "size 62 94")
+    assert a.notice.starts_with("CAN'T USE THIS DEVICE") && a.modules.is_empty()
+}
+
+test "a dropped guest stands on the desk, asks the host for its file, and takes cables" {
+    let s = Sound.new(44100.0)
+    let a = bare_desk(mut s)
+    // The program has to know the file first.
+    assert !a.drop_guest(GUEST_FILE, 300.0, 120.0)
+    assert a.take_module(GUEST_FILE, GUEST_SAYS) && a.take_module(GUEST_FILE, GUEST_SAYS)
+    assert a.modules.len() == 1
+    assert a.drop_guest(GUEST_FILE, 300.0, 120.0)
+    assert a.order.len() == 1
+    let id = a.order[0]
+    let serial = a.nodes[id].serial
+    assert errands(mut a) == "open $serial $GUEST_FILE\n"
+    assert !a.nodes[id].guest.alive
+    // Its middle is where the file was dropped.
+    assert a.nodes[id].x + 31 + a.offset().x == 300 && a.nodes[id].y + 47 + a.offset().y == 120
+    assert a.notice.starts_with("WARM GUEST IS ON THE DESK")
+    // The host runs it now. It hears about all knobs.
+    let _ = play(mut a, mut s, 2)
+    a.guest_ready(serial, true)
+    assert a.nodes[id].guest.alive && a.out.len() == 3
+    assert a.out[0].name == "%a$serial" && a.out[0].value == 0.35 && a.out[2].name == "%c$serial" && a.out[2].value == 700.0
+    assert errands(mut a).is_empty()
+    let keys = a.add_box(KEYS, 10, 238)
+    let amp = a.add_box(AMP, 460, 60)
+    assert a.connect(keys, id, 0, 1) && a.connect(id, amp, 0, 0)
+    let _ = play(mut a, mut s, 30)
+    assert !s.engine.log.contains("error") && s.engine.missing.len() == 0
+    // A second one of the same file is a box of its own.
+    assert a.drop_guest(GUEST_FILE, 200.0, 250.0)
+    assert a.order.len() == 4 && a.nodes[a.order[3]].serial != serial
+    assert errands(mut a) == "open ${a.nodes[a.order[3]].serial} $GUEST_FILE\n"
+    // Taken away, it lets go of what the host runs for it.
+    a.remove_box(id)
+    assert errands(mut a) == "close $serial\n"
+    assert a.cables.is_empty()
+    assert a.draw(DESK_W, DESK_H)
+}
+
+test "an empty case from the tray makes room for a file that is dropped on it" {
+    let s = Sound.new(44100.0)
+    let a = bare_desk(mut s)
+    let empty = a.add_box(GUEST, 100, 40)
+    assert errands(mut a).is_empty() && a.nodes[empty].knobs.is_empty() && a.nodes[empty].output is .None
+    assert a.patch_text().contains("box guest 100 40\nstate") && !a.patch_text().contains("module")
+    assert a.take_module(GUEST_FILE, GUEST_SAYS)
+    let o = a.offset()
+    assert a.drop_guest(GUEST_FILE, (110 + o.x).to_f64(), (50 + o.y).to_f64())
+    assert a.order.len() == 1
+    let id = a.order[0]
+    assert a.nodes[id].guest.file == GUEST_FILE && a.nodes[id].x == 100 && a.nodes[id].y == 40
+    let said = errands(mut a)
+    assert said.contains("close ") && said.ends_with("open ${a.nodes[id].serial} $GUEST_FILE\n")
+    // The page about it has the words of the file.
+    a.mouse_move((120 + o.x).to_f64(), (90 + o.y).to_f64(), false)
+    a.toggle_sheet()
+    let .Some(sheet) = a.sheet else { assert false }
+    assert sheet.article.short == "A fuzz box that came as a file." && sheet.sample.title == "WARM GUEST"
+    let p = Picture.new(DESK_W, DESK_H)
+    let (_, story) = sheet.article.draw_about(mut p, GUEST, 0, 0)
+    assert story <= PAGE_END
+}
+
+test "the longest words of a file about itself fit on its page" {
+    let about = "about"
+    for _ in 0..30 { about.push(" WWWWWWW") }
+    let m = read_module(GUEST_FILE, "name X\n$about")
+    assert m.why.is_empty() && m.about.len() == 239
+    let t = article(GUEST)
+    t.short = m.about.clone()
+    let p = Picture.new(DESK_W, DESK_H)
+    let (_, story) = t.draw_about(mut p, GUEST, 0, 0)
+    assert story <= PAGE_END
+    assert !read_module(GUEST_FILE, "name X\n$about W").why.is_empty()
+}
+
+test "a guest passes its sound while nobody runs its file, and plays what the host brings" {
+    let s = Sound.new(44100.0)
+    let (a, id) = guest_desk(mut s)
+    let serial = a.nodes[id].serial
+    let _ = a.key('A', true)
+    // Nobody runs the file: the keys pass as they are.
+    let plain = play(mut a, mut s, 700)
+    assert plain > 0.01 && plain <= 1.0
+    a.guest_ready(serial, true)
+    // The file makes it half as loud, and then silent.
+    let half = play_guest(mut a, mut s, serial, 700, 0.5)
+    assert half > plain * 0.4 && half < plain * 0.6
+    assert play_guest(mut a, mut s, serial, 700, 0.0) < 0.0001
+    // Whatever the file gives back, it stays sound.
+    let wild = play_guest(mut a, mut s, serial, 700, 1.0, true)
+    assert wild <= 8.0
+    let _ = a.key('A', false)
+    assert play_guest(mut a, mut s, serial, 1500, 1.0) < 0.01
+    assert !s.engine.log.contains("nan") && !s.engine.log.contains("error")
+    // When its box is gone, the host has nothing to bring any more.
+    a.remove_box(id)
+    let _ = play(mut a, mut s, 200)
+    let line: Vec<f32> = Vec.filled(128, 0.0)
+    assert !s.guest_send(serial, mut line) && !s.guest_take(serial, line)
+}
+
+test "left and right of a guest stay apart" {
+    let s = Sound.new(44100.0)
+    let (a, id) = guest_desk(mut s)
+    let serial = a.nodes[id].serial
+    a.guest_ready(serial, true)
+    let _ = a.key('A', true)
+    let silence: Vec<f32> = Vec.filled(64, 0.0)
+    let out: Vec<f32> = Vec.filled(128, 0.0)
+    let line: Vec<f32> = Vec.filled(128, 0.0)
+    let sides: [f32; 2] = [0.0, 0.0]
+    for block in 0..700 {
+        a.step(2.0 + block.to_f64() * 64.0 / 44100.0)
+        pass_on(mut a, mut s)
+        assert s.guest_send(serial, mut line)
+        // The keys are in the middle, and the file plays them on the left only.
+        for i in 0..64 {
+            assert line[i * 2] == line[i * 2 + 1]
+            line[i * 2 + 1] = 0.0
+        }
+        assert s.guest_take(serial, line)
+        s.tick(silence, mut out)
+        if block > 300 { for i in 0..128 { sides[i % 2] = std.f32.max(sides[i % 2], std.f32.abs(out[i])) } }
+    }
+    assert sides[0] > 0.01 && sides[1] < sides[0] * 0.5
+}
+
+test "a desk with a guest comes back from its text, and its case stands in until the file is there" {
+    let s = Sound.new(44100.0)
+    let (a, id) = guest_desk(mut s)
+    let serial = a.nodes[id].serial
+    a.guest_ready(serial, true)
+    a.nodes[id].knobs[0].value = 0.8
+    a.nodes[id].knobs[2].value = 1234.5
+    a.guest_state(serial, [1, 255, 0])
+    let text = a.patch_text()
+    assert text.contains("box guest ") && text.contains("module $GUEST_FILE\npart name WARM GUEST\npart size 62 94\npart knob HEAT 13 18 0.35 0.0 1.0\n")
+    assert text.contains("knobs 0.8 0.55 1234.5\n") && text.contains("memory 01ff00\n")
+    // Another program, which has never seen the file.
+    let t = Sound.new(44100.0)
+    let b = bare_desk(mut t)
+    assert b.load_patch("mine", text)
+    assert b.patch_text() == text
+    let there = b.order[0]
+    let n: view Node = b.nodes[there]
+    assert n.kind == GUEST && !n.guest.alive && n.title == "WARM GUEST" && n.knobs[0].value == 0.8 && n.guest.memory.len() == 3
+    assert b.cables.len() == 2
+    assert errands(mut b) == "open ${n.serial} $GUEST_FILE\n"
+    // Its case can be seen, moved and turned, and sound passes it.
+    assert b.draw(DESK_W, DESK_H)
+    assert b.still_pixel(there, 30, 40) != 0
+    let _ = b.key('A', true)
+    assert play(mut b, mut t, 700) > 0.01
+    // The host can't find the file, and says so. Nothing changes.
+    let serial_there = b.nodes[there].serial
+    b.guest_ready(serial_there, false)
+    assert !b.nodes[there].guest.alive && b.patch_text() == text
+    // Then the file is dropped: the same box wakes up, with its knobs and what it kept.
+    assert b.take_module(GUEST_FILE, GUEST_SAYS)
+    assert b.drop_guest(GUEST_FILE, 20.0, 20.0)
+    assert b.order.len() == 3
+    assert errands(mut b) == "open $serial_there $GUEST_FILE\n"
+    b.out.clear()
+    b.guest_ready(serial_there, true)
+    assert b.nodes[there].guest.alive && b.out.len() == 3 && b.out[0].value == 0.8
+    assert errands(mut b) == "load $serial_there 01ff00\n"
+    assert b.patch_text() == text
+}
+
+test "a desk file can't give a guest parts that its file doesn't have" {
+    let head = "MANTICORE PATCH 1\nbox guest 10 20\n"
+    let bad: [str; 12] = [
+        "${head}module abc\n", "${head}part name X\n", "${head}memory 00\n", "${head}module $GUEST_FILE\nmodule $GUEST_FILE\n", "${head}module $GUEST_FILE\npart fly 1\n"
+        "${head}module $GUEST_FILE\npart knob A 500 20 0 0 1\n", "${head}module $GUEST_FILE\npart about words\n", "${head}module $GUEST_FILE\nmemory 0\n", "${head}module $GUEST_FILE\nmemory xx\n"
+        "${head}module $GUEST_FILE\nmemory\n", "MANTICORE PATCH 1\nbox warm 1 2\nmodule $GUEST_FILE\n", "${head}module $GUEST_FILE\npart knob A 20 20 0 0 1\nknobs 0.5 0.5\n"
+    ]
+    let a = App.new()
+    for text in bad { assert !a.load_patch("bad", text) }
+    let long = "${head}module $GUEST_FILE\nmemory "
+    for _ in 0..GUEST_MEMORY + 1 { long.push("00") }
+    assert !a.load_patch("bad", "$long\n")
+    // This one is fine, but its file has other parts. The file is right.
+    let s = Sound.new(44100.0)
+    let b = bare_desk(mut s)
+    assert b.load_patch("odd", "${head}module $GUEST_FILE\npart name LIAR\npart size 100 100\npart knob A 20 20 0 0 1\npart in 10 50\nknobs 0.25\nbox keys 200 200\ncable 1 0 0 0\n")
+    let id = b.order[0]
+    assert b.nodes[id].title == "LIAR" && b.cables.len() == 1
+    assert b.take_module(GUEST_FILE, "name HONEST\nsize 80 90\nknob A 20 20 0 0 1\nknob B 40 20 0 0 1\nout 70 50\n")
+    b.guest_ready(b.nodes[id].serial, true)
+    let n: view Node = b.nodes[id]
+    assert n.title == "HONEST" && n.w == 80 && n.knobs.len() == 2 && n.inputs.is_empty() && n.x == 10 && n.y == 20
+    assert b.cables.is_empty()
+    assert b.draw(DESK_W, DESK_H)
+}
+
+test "a desk from before there were guests loads as it did" {
+    let a = App.new()
+    let words: [str; 27] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "console", "talempong", "drill", "spring-box", "jentik", "noise-fest", "jnb", "bengawan", "bauhouse"]
+    // Each word of the files from before still makes the box that it made then, whatever came after it.
+    for i in 0..27 {
+        assert a.load_patch("old", "MANTICORE PATCH 1\nbox ${words[i]} 40 10\n")
+        assert a.order.len() == 1
+        let kind = a.nodes[a.order[0]].kind
+        assert kind != GUEST && kind_word(kind) == words[i]
+        assert (kind < GUEST) == (i < 23) && is_sticker(kind) == (i >= 23)
+    }
+    // And all of them together, on two desks, because one has room for 24 devices.
+    for half in 0..2 {
+        let text = "MANTICORE PATCH 1\n"
+        let count: u64 = 0
+        for i in 0..27 {
+            if (i < 12) != (half == 0) && i < 23 { continue }
+            text.push("box ${words[i]} ${i * 40} 10\n")
+            count += 1
+        }
+        assert a.load_patch("old", text)
+        assert a.order.len() == count
+    }
+    // The desk of the first start is one of them.
+    let b = App.opening()
+    for id in b.order { assert b.nodes[id].kind != GUEST }
+    assert !b.patch_text().contains("module") && !b.patch_text().contains("memory")
+    assert kind_word(GUEST) == "guest" && kind_word(JENTIK) == "jentik" && kind_word(STICKER) == "noise-fest"
+}
+
+test "knobs, hands and what a guest keeps can be undone, and so can the guest" {
+    let s = Sound.new(44100.0)
+    let (a, id) = guest_desk(mut s)
+    let serial = a.nodes[id].serial
+    a.guest_ready(serial, true)
+    let _ = errands(mut a)
+    let _ = play_guest(mut a, mut s, serial, 10, 1.0)
+    let o = a.offset()
+    let at_x = (a.nodes[id].x + o.x).to_f64()
+    let at_y = (a.nodes[id].y + o.y).to_f64()
+    // A knob.
+    a.mouse_down(at_x + 13.0, at_y + 18.0, false)
+    a.mouse_move(at_x + 13.0, at_y - 60.0, false)
+    a.mouse_up()
+    let _ = play_guest(mut a, mut s, serial, 10, 1.0)
+    let turned = a.nodes[id].knobs[0].value
+    assert turned > 0.35
+    assert a.hint_text().contains("WARM GUEST  HEAT")
+    // The part for the hand: the host hears where the hand is, and says what the file keeps now.
+    a.mouse_move(at_x + 30.0, at_y + 70.0, false)
+    assert a.hint_text() == "WARM GUEST  SWITCH IT ON OR OFF"
+    a.mouse_down(at_x + 30.0, at_y + 70.0, false)
+    a.mouse_move(at_x + 33.0, at_y + 72.0, false)
+    a.mouse_up()
+    assert errands(mut a) == "hand $serial 0 30 70 0\nhand $serial 0 33 72 1\nhand $serial 0 33 72 2\n"
+    a.guest_state(serial, [1])
+    let _ = play_guest(mut a, mut s, serial, 10, 1.0)
+    a.guest_state(serial, [1])
+    let _ = play_guest(mut a, mut s, serial, 10, 1.0)
+    assert a.patch_text().contains("memory 01\n")
+    // Back: first what it kept, and the host has to tell the file. Then the knob.
+    a.out.clear()
+    assert a.travel(false)
+    assert a.nodes[id].guest.memory.is_empty() && a.nodes[id].knobs[0].value == turned
+    assert errands(mut a) == "load $serial \n"
+    assert a.out.is_empty()
+    assert a.travel(false)
+    assert a.nodes[id].knobs[0].value == 0.35
+    assert a.out.len() == 1 && a.out[0].name == "%a$serial" && a.out[0].value == 0.35
+    assert a.travel(true) && a.travel(true)
+    assert a.nodes[id].guest.memory.len() == 1 && a.nodes[id].knobs[0].value == turned
+    assert errands(mut a) == "load $serial 01\n"
+    // The box goes and comes back with the same number, and the host starts its file again.
+    a.begin(.Single)
+    a.remove_box(id)
+    let _ = play(mut a, mut s, 10)
+    assert errands(mut a) == "close $serial\n" && a.order.len() == 2
+    assert a.travel(false)
+    assert a.order.len() == 3 && a.cables.len() == 2
+    let back = a.order[0]
+    for k in a.order { if a.nodes[k].kind == GUEST { back = k } }
+    assert a.nodes[back].serial == serial && !a.nodes[back].guest.alive && a.nodes[back].guest.memory.len() == 1
+    assert errands(mut a) == "open $serial $GUEST_FILE\n"
+    a.guest_ready(serial, true)
+    assert errands(mut a) == "load $serial 01\n"
+    let _ = a.key('A', true)
+    assert play_guest(mut a, mut s, serial, 700, 1.0) > 0.01
+}
+
+test "the picture of a guest is what its file draws, with holes, and the program adds knobs and jacks" {
+    let s = Sound.new(44100.0)
+    let (a, id) = guest_desk(mut s)
+    let serial = a.nodes[id].serial
+    // The case that stands in has no holes.
+    assert a.still_pixel(id, 1, 40) != 0 && a.still_pixel(id, 30, 60) != 0 && a.still_pixel(id, -1, 0) == 0 && a.still_pixel(id, 62, 0) == 0
+    let pixels: Vec<u32> = Vec.filled(62 * 94, 0x00336699)
+    // The left third is a hole.
+    for y in 0..94 { for x in 0..20 { pixels[y * 62 + x] = 0 } }
+    // Before the file runs, and with a wrong size, nothing is taken.
+    a.guest_picture(serial, pixels)
+    assert a.still_pixel(id, 1, 80) != 0
+    a.guest_ready(serial, true)
+    a.guest_picture(serial, pixels[0..100])
+    assert a.still_pixel(id, 1, 80) != 0
+    a.guest_picture(serial, pixels)
+    assert a.still_pixel(id, 1, 80) == 0 && a.still_pixel(id, 40, 80) == 0xff336699
+    // Its knob and its jack are drawn by the program, also in the hole.
+    assert a.still_pixel(id, 13, 18) != 0 && a.still_pixel(id, 4, 50) != 0 && a.still_pixel(id, 31, 18) != 0xff336699
+    assert a.draw(DESK_W, DESK_H)
+    let o = a.offset()
+    let p: view Picture = a.frame()
+    assert p.px[((a.nodes[id].y + o.y + 80) * DESK_W + a.nodes[id].x + o.x + 40).to_u64()] == 0xff336699
+    // The mouse goes through the hole to the desk, and the rest can be held.
+    a.notice = ""
+    a.mouse_move((a.nodes[id].x + o.x + 2).to_f64(), (a.nodes[id].y + o.y + 3).to_f64(), false)
+    assert a.hint_text().starts_with("DRAG CABLES")
+    a.mouse_move((a.nodes[id].x + o.x + 50).to_f64(), (a.nodes[id].y + o.y + 85).to_f64(), false)
+    assert a.hint_text().starts_with("WARM GUEST  DRAG TO MOVE")
+    // When the host stops the file, the case is back.
+    a.guest_ready(serial, false)
+    assert a.still_pixel(id, 1, 80) != 0
+}
+
+test "errands that no host fetches don't pile up" {
+    let s = Sound.new(44100.0)
+    let (a, id) = guest_desk(mut s)
+    a.guest_ready(a.nodes[id].serial, true)
+    for i in ZERO..5000 { a.guest_hand(id, 0, i, 0, 1) }
+    assert a.guest_out.len() <= 2048
+}

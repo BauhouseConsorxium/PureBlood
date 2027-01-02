@@ -1,5 +1,6 @@
 // The page around the program, as mac/host.m has it for the Mac. Blood draws the pixels and computes the samples; sound.js runs the
 // sound engine on the audio thread. What the player brings along stays in this browser: nothing is sent anywhere.
+// build.sh puts guest.js in front of this file. It has what runs a guest device.
 const RATE = 44100, DESK_W = 640, DESK_H = 400, LARGEST_PATCH = 1 << 20, LARGEST_CARTRIDGE = 2 << 20, LONGEST_FILE = RATE * 600;
 const canvas = document.getElementById('desk'), word = document.getElementById('word'), paper = canvas.getContext('2d', { alpha: false });
 const seconds = () => performance.now() / 1000;
@@ -35,7 +36,7 @@ function borrow(kind, size, use) {
 // Plain letters only, because the small font has no others.
 const plain = (text) => new TextEncoder().encode(text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').normalize('NFD').replace(/[^\x20-\x7e\n]/g, ''));
 const letters = (bytes) => String.fromCharCode(...bytes);
-const refuse = (why) => lend([plain(why)], (...a) => x.mtc_refuse_file(app, ...a));
+const refuse = (why) => { report.said = why; return lend([plain(why)], (...a) => x.mtc_refuse_file(app, ...a)); };
 
 // ---- between the program and the sound ----
 
@@ -46,7 +47,10 @@ function pump() {
   if (!sound) return;
   const messages = [];
   for (let n; (n = Number(x.mtc_next_message(app, name_at, 24, value_at, 1)));) messages.push([letters(view(Uint8Array, name_at, n)), view(Float32Array, value_at, 1)[0]]);
+  // The knobs of a guest are for both of its copies: `%c7` is the third one of box 7.
+  for (const [name, value] of messages) if (name[0] === '%') { const v = guests.get(Number(name.slice(2))); if (v) v.knobs[name.charCodeAt(1) - 97] = value; }
   if (messages.length) sound.port.postMessage({ messages });
+  for (let n; (n = borrow(Uint8Array, 700, (...a) => x.mtc_guest_next(app, ...a)))?.length;) errand(letters(n));
   // Only after all messages, because the patch has to be there first.
   const size = loading ? 0 : Number(x.mtc_load_size(app));
   if (size) {
@@ -73,16 +77,21 @@ function pump() {
 }
 
 const from_sound = guard(({ data }) => {
+  quiet = 0;
   if (data.dead) return stop(data.dead);
   if (data.loaded) { loading = false; return; }
-  Object.assign(report, { blocks: data.blocks, failed: data.failed, peak: data.peak });
+  Object.assign(report, { blocks: data.blocks, failed: data.failed, peak: data.peak, level: data.level, spent: data.spent, slowest: data.slowest });
+  for (const [serial, lamps] of data.lamps) guests.get(serial)?.lamps.set(lamps.map((v) => (Math.abs(v) <= 1e6 ? v : 0)));
+  for (const t of data.told) { if (t.why) dismiss(t.serial, t.why); else report.slowest_start = Math.max(report.slowest_start ?? 0, t.took); }
   clip_at = data.at;
   if (data.log.length) lend([data.log], (...a) => x.mtc_read_log(app, ...a));
   for (const p of data.pictures) lend([p.colors], (...a) => x.mtc_take_picture(app, p.serial, ...a));
   if (seconds() - stepped > 0.04) step();
 });
 
+let program, quiet = 0, reviving = false;
 async function start_sound(wasm) {
+  program = wasm;
   context = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' });
   await context.audioWorklet.addModule('sound.js');
   sound = new AudioWorkletNode(context, 'pureblood', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 1, channelCountMode: 'explicit', processorOptions: { wasm } });
@@ -90,13 +99,39 @@ async function start_sound(wasm) {
   sound.onprocessorerror = () => stop('The sound engine has failed.');
   sound.connect(context.destination);
 }
+// A guest that never comes back stops the audio thread, and nothing can end it there. Trying it out first finds a file that
+// always hangs, and not one that hangs later. So when the sound has said nothing for three seconds, the page leaves that
+// thread alone, starts a new one and sends it the desk again. All guests of that moment are the cause, because nobody knows
+// which one it was: their files aren't run again until the page is loaded anew. What was recorded on tapes is gone.
+const banned = new Set();
+async function revive() {
+  reviving = true;
+  try {
+    // The old thread is not touched any more: closing it would wait for it, and so the page would hang too.
+    const blamed = [...guests];
+    sound.port.onmessage = null; sound.onprocessorerror = null; sound = null;
+    for (const [serial, v] of blamed) { banned.add(v.hash); modules.delete(v.hash); dismiss(serial, 'IT STOPPED THE SOUND'); }
+    loading = false; range_sent = '';
+    await start_sound(program);
+    if (listening) start_mic();
+    guard(() => { lend([plain(desk_name), plain(desk_text())], (...a) => x.mtc_load_patch(app, ...a)); pump(); refuse('A GUEST DEVICE STOPPED THE SOUND. IT STARTS AGAIN WITHOUT THAT DEVICE, AND WITH EMPTY TAPES'); })();
+  } catch (e) { stop(e); }
+  quiet = 0; reviving = false;
+}
+// Counts pictures and not seconds, so that a page that was asleep doesn't think the sound is gone.
+function watch_sound() {
+  if (!sound || reviving || context.state !== 'running' || !guests.size) { quiet = 0; return; }
+  if (++quiet > 180) revive();
+}
 // Browsers allow sound only after the player has done something.
 function wake() { if (context && context.state !== 'running') context.resume(); }
 
+let listening = false;
 async function start_mic() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     context.createMediaStreamSource(stream).connect(sound);
+    listening = true;
     return true;
   } catch (e) { console.warn(e); return false; }
 }
@@ -125,6 +160,128 @@ async function keep(kind, title, ending, what) {
     if (old && !same(old, what)) continue;
     if (!old) try { await wish((await files('readwrite')).put(what, `${kind} ${full}`)); } catch (e) { console.warn(e); unkept.set(`${kind} ${full}`, what); }
     return full;
+  }
+}
+
+// ---- guest devices ----
+
+// The files that were checked, by their SHA-256, the boxes whose files run here, and the boxes that wait for theirs.
+const modules = new Map(), guests = new Map(), wanted = new Map();
+const MISSING = "THE FILE OF THIS GUEST ISN'T KEPT IN THIS BROWSER. DROP IT ON THE DESK";
+
+// Runs a file in a worker first, which can be ended if the file never comes back. Answers what the file says about itself.
+function try_out(module) {
+  return new Promise((good, bad) => {
+    const worker = new Worker('trial.js');
+    const end = (why) => { worker.terminate(); clearTimeout(timer); bad(new Refused(why)); };
+    // The worker has ten seconds to start, and the file two to do everything once.
+    let timer = setTimeout(() => end("THE BROWSER CAN'T TRY IT OUT"), 10000);
+    worker.onerror = () => end("THE BROWSER CAN'T TRY IT OUT");
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      if (data.started) { timer = setTimeout(() => end("IT DOESN'T ANSWER IN TIME"), 2000); return; }
+      worker.terminate();
+      if (data.why) bad(new Refused(data.why)); else good(data.text);
+    };
+    worker.postMessage({ module });
+  });
+}
+
+// Checks a file that may be anything. Answers its SHA-256, by which desk files know it.
+async function admit(bytes) {
+  if (bytes.length > PBD.FILE) throw new Refused('IT IS LARGER THAN 1 MB');
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (banned.has(hash)) throw new Refused('IT STOPPED THE SOUND. LOAD THE PAGE AGAIN TO TRY IT ONCE MORE');
+  if (modules.has(hash)) return hash;
+  let module;
+  try { module = await WebAssembly.compile(bytes); } catch { throw new Refused("IT ISN'T A DEVICE FOR PUREBLOOD"); }
+  // A device gets nothing from outside: no files, no network, no clock.
+  if (WebAssembly.Module.imports(module).length) throw new Refused('IT ASKS FOR THINGS OUTSIDE ITS CASE');
+  const text = await try_out(module);
+  let good = false;
+  guard(() => { good = lend([plain(hash), text], (...a) => x.mtc_guest_module(app, ...a)); })();
+  // The program has said why.
+  if (!good) throw new Refused('');
+  modules.set(hash, { module, bytes, shape: guest_shape(letters(text)) });
+  return hash;
+}
+
+async function drop_guest(file, px, py) {
+  try {
+    if (file.size > PBD.FILE) throw new Refused('IT IS LARGER THAN 1 MB');
+    const bytes = new Uint8Array(await file.arrayBuffer()), hash = await admit(bytes);
+    try { await wish((await files('readwrite')).put(bytes, `pbd ${hash}`)); } catch (e) { console.warn(e); unkept.set(`pbd ${hash}`, bytes); }
+    guard(() => { lend([plain(hash)], (at, size) => x.mtc_guest_drop(app, at, size, px, py)); pump(); })();
+  } catch (e) { if (!(e instanceof Refused)) console.warn(e); if (e.message) guard(refuse)(`CAN'T USE THIS DEVICE: ${e instanceof Refused ? e.message : 'THE BROWSER FAILED'}`); }
+}
+
+// A box has lost what ran for it. Its case stays, and sound passes it.
+function dismiss(serial, why) {
+  if (!guests.delete(serial) && !wanted.has(serial)) return;
+  wanted.delete(serial);
+  sound?.port.postMessage({ guest: { close: serial } });
+  guard(() => { x.mtc_guest_ready(app, BigInt(serial), 0); refuse(why === MISSING ? why : `A GUEST DEVICE HAS STOPPED: ${why}`); })();
+}
+
+// Starts the file of a box: one copy here, which draws and takes the hands, and one for the sound.
+async function open_guest(serial, hash) {
+  if (wanted.get(serial) === hash) return;
+  wanted.set(serial, hash);
+  guests.delete(serial);
+  let why = MISSING;
+  try {
+    if (banned.has(hash)) throw new Refused('IT STOPPED THE SOUND. LOAD THE PAGE AGAIN TO TRY IT ONCE MORE');
+    if (!modules.has(hash)) { const bytes = await look_up(`pbd ${hash}`); if (bytes && await admit(bytes) !== hash) throw new Refused(MISSING); }
+    const known = modules.get(hash);
+    if (!known) throw new Refused(MISSING);
+    why = 'IT HAS BROKEN DOWN';
+    const guest = new Guest(await WebAssembly.instantiate(known.module, {})).start(RATE, known.shape);
+    // The box may be gone by now.
+    if (wanted.get(serial) !== hash) return;
+    wanted.delete(serial);
+    guests.set(serial, { guest, hash, knobs: Float32Array.from(known.shape.knobs, (k) => k[0]), lamps: new Float32Array(PBD.LAMPS) });
+    // A module is sent as it is. Where that isn't possible, the other thread makes it from the bytes again.
+    const open = { open: serial, shape: known.shape };
+    try { sound?.port.postMessage({ guest: { ...open, module: known.module } }); } catch { sound?.port.postMessage({ guest: { ...open, module: known.bytes } }); }
+    guard(() => { x.mtc_guest_ready(app, BigInt(serial), 1); pump(); })();
+  } catch (e) {
+    if (!(e instanceof Refused)) console.warn(e);
+    if (wanted.get(serial) === hash) dismiss(serial, e instanceof Refused && e.message ? e.message : why);
+  }
+}
+
+// What the program wants of the host for a guest, as `App.next_guest_errand` says it.
+function errand(text) {
+  const words = text.split(' '), serial = Number(words[1]), v = guests.get(serial);
+  if (words[0] === 'open') return void open_guest(serial, words[2]);
+  if (words[0] === 'close') { wanted.delete(serial); guests.delete(serial); sound?.port.postMessage({ guest: { close: serial } }); return; }
+  if (!v) return;
+  try {
+    if (words[0] === 'hand') {
+      const hand = words.slice(2).map(Number);
+      v.guest.hand(...hand);
+      sound?.port.postMessage({ guest: { hand: [serial, ...hand] } });
+      // What it keeps may be different now, and that is a step for UNDO.
+      lend([v.guest.save()], (at, size) => x.mtc_guest_state(app, BigInt(serial), at, size));
+    }
+    if (words[0] === 'load') {
+      const kept = Uint8Array.from((words[2] ?? '').match(/../g) ?? [], (pair) => parseInt(pair, 16));
+      v.guest.load(kept);
+      sound?.port.postMessage({ guest: { load: [serial, kept] } });
+    }
+  } catch (e) { if (!(e instanceof Refused)) throw e; dismiss(serial, e.message); }
+}
+
+// Asks each guest for its picture, 30 times a second at most.
+let drawn = 0;
+function draw_guests() {
+  if (seconds() - drawn < 1 / 30) return;
+  drawn = seconds();
+  for (const [serial, v] of guests) {
+    try {
+      const pixels = v.guest.draw(v.knobs, v.lamps, drawn);
+      if (pixels) lend([pixels], (at, size) => x.mtc_guest_picture(app, BigInt(serial), at, size));
+    } catch (e) { if (!(e instanceof Refused)) throw e; dismiss(serial, e.message); }
   }
 }
 
@@ -256,6 +413,7 @@ function step() {
   stepped = seconds();
   x.mtc_step(app, stepped);
   pump();
+  draw_guests();
   read_wishes();
 }
 function draw() {
@@ -280,7 +438,7 @@ function draw() {
   for (let i = 0; i < to.length; i++) { const c = from[i]; to[i] = 0xff000000 | (c & 0xff) << 16 | c & 0xff00 | c >> 16 & 0xff; }
   paper.putImageData(image, 0, 0);
 }
-const frame = guard(() => { requestAnimationFrame(frame); step(); draw(); });
+const frame = guard(() => { requestAnimationFrame(frame); watch_sound(); step(); draw(); });
 
 // ---- mouse, fingers and keys ----
 
@@ -367,6 +525,7 @@ on(window, 'drop', (e) => {
   if (!file) return;
   if (/\.manticore$/i.test(file.name)) load_desk(file);
   else if (/\.nes$/i.test(file.name)) { if (x.mtc_drop_cartridge(app, px, py)) choose_cartridge(file); }
+  else if (/\.pbd$/i.test(file.name)) drop_guest(file, px, py);
   else if (!reading && x.mtc_drop_file(app, px, py)) load_sound(file);
 });
 
@@ -389,6 +548,8 @@ try {
   requestAnimationFrame(frame);
   // For measuring from outside, as --run does on the Mac.
   window.pureblood = report;
+  report.guests = guests;
+  report.desk = desk_text;
   try { await start_sound(wasm); } catch (e) { console.error(e); word.textContent = ''; guard(refuse)('NO SOUND: THIS BROWSER CAN\'T START THE SOUND ENGINE'); }
   report.rate = context?.sampleRate;
 } catch (e) { stop(e); }

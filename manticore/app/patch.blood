@@ -701,6 +701,23 @@ priv fn Patch.talempong(mut p: Patch, channel: u64) {
     p.links.push(Wire { from: read, to: wet, inlet: 0, outlet: 0 })
 }
 
+/// Pure Data only brings the sound to the file of a guest device and back. The host runs the file.
+priv fn Patch.guest(mut p: Patch, channel: u64) {
+    p.stage("IN", 0, 0, "Listens to the box at the other end of the cable, and hands the sound over to the program that runs the file, left and right.")
+    let dry = p.input(1, true)
+    let hand = p.obj("dac~ ${channel + 1} ${channel + 1 + CHIPS}", [dry], [p.side])
+    p.stage("OUT", 2, 0, "Pd hears what the file made of it as an input, about 3 ms later. env~ measures how loud it is, for the lamp in the plug.")
+    let wet = p.obj("adc~ $channel ${channel + CHIPS}")
+    let side = p.obj("*~ 1")
+    p.wire(wet, side, 0, 1)
+    p.output(wet, [side])
+    p.stage("FILE", 1, 0, "The device itself: a small program in a file that somebody wrote. It gets 64 samples at a time and answers with 64. It can't reach anything else on this computer. If the file is missing, the sound passes as it is.")
+    let work = p.native("pbd_sound", [hand])
+    p.stage("CHECK", 1, 1, "Looks at every sample that comes back. Nothing gets louder than 4, and what isn't a number becomes silence.")
+    let checked = p.native("tame", [work])
+    p.links.push(Wire { from: checked, to: wet, inlet: 0, outlet: 0 })
+}
+
 /// A musical Tesla coil. It makes no tone by itself: each spark heats the air for a moment, and that is a click. As many
 /// clicks in a second as a note has waves sound like that note.
 priv fn Patch.tesla(mut p: Patch) {
@@ -1030,6 +1047,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         DRILL => p.drill()
         JENTIK => p.jentik(channel)
         SPRINGS => p.springs()
+        GUEST => p.guest(channel)
         // A sticker has no sound, and so no steps.
         STICKER | JNB | BENGAWAN | BAUHOUSE => {}
         NEO => {

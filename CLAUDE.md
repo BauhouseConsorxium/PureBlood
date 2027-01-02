@@ -106,4 +106,6 @@ The console (`nes.blood`, `nes_sound.blood`) runs in the sound block, in `bent.b
 
 The library (`library.blood`) lies over the bank's screen. `read_library` in `mac/host.m` makes one text of all folders, from their `library.txt` or from the names of the files. The sound that is tried out sits in the cutter, so that cutting needs nothing more. `photo.blood` turns photos into pixel art when the host has read them. `library/SonicLab` is the work of Living Sonic Lab, without a stated licence; it is in Git because the owner of this project asked for it. Don't add other people's recordings, photos or texts without asking, and always give a `credit`.
 
+A guest device (`guest.blood`, kind GUEST) is a box whose sound, picture and hands are in a `.pbd` file that the player drops on the desk. The program never runs such a file: the host does, and `docs/guest-devices.md` is the interface, with version 1. Nothing that a file or a desk file says about a guest is trusted: keep every limit there when you change a host. `guests/warm` is the example, `guests/hostile.py` writes files that behave badly, and no host may lose its sound or its window over one of them.
+
 Freeing much memory on the audio thread is as slow as asking for it. The host keeps loopers of removed boxes for the next ones.

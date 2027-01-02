@@ -181,6 +181,11 @@ pub struct App {
     priv log: str
     // Pictures, from the slowest to change to the fastest.
     priv stills: Vec<Stamp>
+    /// The still picture of each guest device, by its serial number: what its file drew last, or the case that stands in.
+    priv faces: Map<u64, Stamp>
+    /// The files of guest devices that the host has checked, and errands about guests that it hasn't fetched yet.
+    pub modules: Vec<Module>
+    pub guest_out: Vec<str>
     /// The first tool that the tray shows, and how far the wheel has turned towards the next one.
     pub shelf: u64
     priv roll: f64
@@ -228,7 +233,7 @@ pub fn App.bare() -> App {
     let stills: Vec<Stamp> = []
     for kind in 0..KINDS { stills.push(draw_still(make_node(kind))) }
     let a = App {
-        nodes: [], stills, shelf: 0, roll: 0.0, cables: [], ropes: [], loose: .None, fingers: .None, moved_at: 0.0, tag: .None, next_serial: 1, keyboard: 0, out: [], wants_mic: false, started: false, played: false
+        nodes: [], stills, faces: Map.new(), modules: [], guest_out: [], shelf: 0, roll: 0.0, cables: [], ropes: [], loose: .None, fingers: .None, moved_at: 0.0, tag: .None, next_serial: 1, keyboard: 0, out: [], wants_mic: false, started: false, played: false
         notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, cutter_new: false, plays: 0, bank: Bank.new(), banking: false, library: Library.new(), browsing: false, from_desk: false, muted: false, bank_for: .None, bank_hover: .Nothing, cut_for: .None, file_slot: .None, file_for: .None, wants_file: false, wants: .None, kept: "", armed: .None, history: History.new(), desk_number: 0, asleep: [], load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
         wires: 0, cartridge_for: .None, wants_cartridge: false, roms: [], parcels: [], log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: [], tangle: Picture.new(0, 0), tangled: []
         screen: Picture.new(0, 0), shown: Picture.new(0, 0), splash: Splash.new(1, 1)
@@ -263,7 +268,7 @@ pub fn App.add_box(mut a: App, kind: u64, x: i64, y: i64) -> u64 {
 }
 
 /// Puts a box with its settings on the desk.
-priv fn App.put_box(mut a: App, move n: Node) -> u64 {
+pub fn App.put_box(mut a: App, move n: Node) -> u64 {
     n.serial = a.next_serial
     a.next_serial += 1
     a.open_box(move n)
@@ -290,6 +295,7 @@ pub fn App.open_box(mut a: App, move n: Node) -> u64 {
         a.send_node(id)
     }
     if kind == KEYS { a.keyboard = id }
+    if kind == GUEST { a.guest_opened(id) }
     a.base_old = true
     id
 }
@@ -315,6 +321,7 @@ pub fn App.remove_box(mut a: App, id: u64) {
     while i < a.cables.len() { if a.cables[i].from == id || a.cables[i].to == id { let _ = a.unplug(i) } else { i += 1 } }
     a.order.retain { k => k != id }
     a.put_to_sleep(id)
+    if a.nodes[id].kind == GUEST { a.guest_closed(id) }
     if a.keyboard == id { for k in a.order { if a.nodes[k].kind == KEYS { a.keyboard = k } } }
 }
 
@@ -484,7 +491,7 @@ priv fn App.stick(mut a: App, id: u64) {
         let u = x - n.x
         let v = y - n.y
         if is_sticker(n.kind) || u < 0 || v < 0 || u >= n.w || v >= n.h { continue }
-        if a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] != 0 { a.nodes[id].stuck = .Some(k) }
+        if a.still_pixel(k, u, v) != 0 { a.nodes[id].stuck = .Some(k) }
     }
 }
 
@@ -933,6 +940,7 @@ pub fn App.set_mic(mut a: App, ready: bool) {
 /// Lets go of a box's button. Some do something as long as they are held.
 priv fn App.lift(mut a: App, id: u64) {
     if a.nodes[id].pressed is .Some(.Pad(bit)) { a.hold_pad(id, bit, false) }
+    if a.nodes[id].pressed is .Some(.Guest(part)) { a.guest_hand(id, part, a.x.to_i64() - a.offset().x, a.y.to_i64() - a.offset().y, 2) }
     if a.nodes[id].pressed is .Some(.Halt) { a.send("~x${a.nodes[id].serial}", 0.0) }
     if a.nodes[id].pressed is .Some(.Seed) { a.send("~g${a.nodes[id].serial}", 0.0) }
     if a.nodes[id].pressed is .Some(.Touch) && a.nodes[id].kind != JENTIK { a.send("n${a.nodes[id].serial}-touch", 0.0) }
@@ -955,6 +963,8 @@ priv fn App.press(mut a: App, id: u64, action: Action) {
             send_lane(mut a.out, a.nodes[id], row)
         }
         .Pick(row) => a.open_bank(.Some((id, row)))
+        // The host passes the hand on to the file, with the place.
+        .Guest(_) => {}
         .Clip(contact) => {
             a.nodes[id].clips = a.nodes[id].clips ^ (1u64 << contact)
             a.send("~t${a.nodes[id].serial}", a.nodes[id].clips.to_f64())
@@ -1558,7 +1568,7 @@ priv fn App.glide_desk(mut a: App) {
 }
 
 /// The top of the tool tray, in the boxes' coordinates.
-priv fn App.tray_top(a: App) -> i64 { a.screen.h - BAR - TRAY - a.offset().y }
+pub fn App.tray_top(a: App) -> i64 { a.screen.h - BAR - TRAY - a.offset().y }
 
 /// A cable's end in an input jack.
 priv fn App.input_end(a: App, c: Cable) -> End {
@@ -1614,7 +1624,7 @@ priv fn App.box_at(a: App, x: i64, y: i64) -> Option<u64> {
         let u = x - n.x
         let v = y - n.y
         if u < 0 || v < 0 || u >= n.w || v >= n.h { continue }
-        if a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] != 0 { return .Some(id) }
+        if a.still_pixel(id, u, v) != 0 { return .Some(id) }
     }
     .None
 }
@@ -1662,7 +1672,7 @@ priv fn App.find(a: App, x: i64, y: i64) -> Hit {
         if n.kind == TALEMPONG { if gong_at(u, v) is .Some(i) { return .Gong { node: id, which: i } } }
         if n.kind == SPRINGS { if part_at(u, v) is .Some(i) { return .Part { node: id, which: i } } }
         // Between the parts of a box that isn't a plain rectangle, the desk shows.
-        if a.stills[n.kind].picture.px[(v * n.w + u).to_u64()] == 0 { continue }
+        if a.still_pixel(id, u, v) == 0 { continue }
         return .Body(id)
     }
     if y >= a.tray_top() {
@@ -1850,6 +1860,11 @@ pub fn App.toggle_sheet(mut a: App) {
     }
     a.writing = .None
     a.notice = ""
+    if std.mem.take(mut sheet) is .Some(open) {
+        let s = open
+        if s.box is .Some(id) { a.guest_sheet(mut s, id) }
+        sheet = .Some(s)
+    }
     a.sheet = move sheet
 }
 
@@ -1955,6 +1970,7 @@ pub fn App.mouse_down(mut a: App, x: f64, y: f64, twice: bool) {
                 a.press(node, action)
                 return
             }
+            if action is .Guest(part) { a.guest_hand(node, part, px, py, 0) }
             a.nodes[node].pressed = .Some(action)
             a.drag = .Button(node)
             a.press(node, action)
@@ -2161,6 +2177,7 @@ pub fn App.mouse_move(mut a: App, x: f64, y: f64, fine: bool) {
                 }
             }
         }
+        .Button(node) => { if a.nodes[node].pressed is .Some(.Guest(part)) { a.guest_hand(node, part, px, py, 1) } }
         _ => {}
     }
 }
@@ -2439,6 +2456,7 @@ priv fn App.hint(a: App) -> str {
                 .Cartridge => "${if a.nodes[node].cartridge.is_empty() { "THE RIDE, MADE FOR PUREBLOOD" } else { a.nodes[node].cartridge[4..].upper() }}. CLICK TO CHANGE IT, OR DROP A .NES FILE HERE"
                 .Watch => if a.nodes[node].crashed { "THE PROGRAM HAS CRASHED. PRESS RESET" } else if a.nodes[node].watched { "ARROWS, X JUMPS, Z, ENTER: START, C: SELECT.  ESC: DONE" } else { "CLICK TO PLAY WITH THE KEYS OF THE COMPUTER" }
                 .Pad(_) => "THE GAME PAD. CLICK THE TELEVISION TO PLAY WITH THE KEYS"
+                .Guest(part) => a.nodes[node].guest.hints[part].clone()
                 .Bits => if a.nodes[node].board.one_bit { "1 BIT SOUND" } else { "8 BIT SOUND" }
                 .Switch => if a.nodes[node].kind == DRILL { if a.nodes[node].on { "LET THE TRIGGER GO" } else { "LOCK THE TRIGGER, SO THAT IT RUNS BY ITSELF" } } else if a.nodes[node].kind == STEPPER { if a.nodes[node].on { "STOP. SPACE DOES THE SAME" } else { "PLAY FROM STEP 1. SPACE STARTS ALL SEQUENCERS TOGETHER" } } else if a.nodes[node].on { "SWITCH OFF" } else { "SWITCH ON" }
             }
@@ -2500,7 +2518,7 @@ priv fn App.draw_base(mut a: App) {
         a.paths.push(move points)
     }
     for id in a.order {
-        p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y)
+        a.stamp_still(mut p, id)
         App.draw_plugs(mut t, a, id)
     }
     a.tangled.clear()
@@ -2648,7 +2666,8 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
             let id = a.order[place]
             let lit = spark_force(a.nodes[id]) > 0.03
             if lit { draw_light(mut p, a.nodes[id]) }
-            if lit || a.covers(place) { p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y) }
+            // A guest draws a new picture whenever it likes, so the one on the desk below may be old.
+            if lit || a.covers(place) || a.nodes[id].kind == GUEST { a.stamp_still(mut p, id) }
             draw_moving(mut p, a.nodes[id], step)
             a.nodes[id].unseen = false
             if a.nodes[id].kind == STEPPER {

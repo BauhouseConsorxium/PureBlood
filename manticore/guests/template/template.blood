@@ -1,0 +1,119 @@
+/// A guest device to start from: WOBBLE makes the sound louder and softer in waves. Copy this folder, give it another name in
+/// `package.blood` and here, and build it with `../build.sh NAME`. `docs/guest-devices.md` says what each function is for.
+namespace template
+
+priv const BLOCK: u64 = 64
+priv const W: i64 = 62
+priv const H: i64 = 94
+
+/// What the host has to know: the case, the knobs, the part for the hand, the jacks, and the words that the host writes on it.
+priv const SAYS: str = "name WOBBLE\nsize 62 94\nknob RATE 20 20 4 0.5 12\nknob DEPTH 42 20 0.6 0 1\npad 20 66 22 20 Switch it on or off\nin 4 50\nout 57 50\ntext 21 32 e8e2d0 RATE\ntext 43 32 e8e2d0 DEPTH\ntext 31 56 e8e2d0 WOBBLE\nabout Tremolo: the sound gets louder and softer in waves. RATE is how many waves in a second, and DEPTH how far down they go.\n"
+
+pub struct Wobble {
+    priv on: bool
+    priv rate: f64
+    /// Where the wave is, from 0 to 1.
+    priv turn: f64
+    /// How loud the last sample was made, so that nothing jumps.
+    priv gain: f32
+    /// What the last picture showed.
+    priv shown: i64
+}
+
+/// The version of the interface that this file is written for.
+@export("pbd_version")
+pub fn host_version() -> u32 { 1 }
+
+/// Writes what the device says about itself, and answers its size.
+@export("pbd_describe")
+pub fn host_describe(mut text: [u8]) -> u32 {
+    if text.len() < SAYS.len() { return 0 }
+    for i in 0..SAYS.len() { text[i] = SAYS.byte(i) }
+    SAYS.len().to_u32()
+}
+
+/// Makes the device, for so many samples a second. Answers its number for all other calls, or 0.
+@export("pbd_new")
+pub fn host_new(rate: f32) -> u64 {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
+    std.hot.try_box_new_shared<Wobble>(Wobble { on: true, rate: rate.to_f64(), turn: 0.0, gain: 1.0, shown: -1 }).ok() ?? 0
+}
+
+/// A file has no memory of its own between two calls, except what it keeps behind this number.
+@inline
+priv fn with<R>(device: u64, move other: R, run: (mut Wobble) -> R) -> R {
+    let taken = std.hot.try_box_take<Wobble>(device)
+    let .Some(w) = move taken else { return other }
+    let answer = run(mut w)
+    let _ = std.hot.try_box_put<Wobble>(device, move w)
+    answer
+}
+
+/// Computes 64 frames, left and right in turn. `lamps` are eight numbers for the copy of this device that draws.
+@export("pbd_sound")
+pub fn host_sound(device: u64, knobs: [f32], sound: [f32], mut out: [f32], mut lamps: [f32]) {
+    if knobs.len() < 2 || sound.len() < BLOCK * 2 || out.len() < BLOCK * 2 { return }
+    with(device, (), { mut w =>
+        let depth: f32 = if w.on { knobs[1] } else { 0.0 }
+        for i in 0..BLOCK {
+            w.turn += knobs[0].to_f64() / w.rate
+            if w.turn >= 1.0 { w.turn -= 1.0 }
+            let wave = (0.5 - 0.5 * std.f64.cos(w.turn * 6.283185307179586)).to_f32()
+            // A little slowness, so that a turned knob or the switch doesn't click.
+            w.gain += (1.0 - depth * wave - w.gain) * 0.01
+            out[i * 2] = sound[i * 2] * w.gain
+            out[i * 2 + 1] = sound[i * 2 + 1] * w.gain
+        }
+        if lamps.len() > 0 { lamps[0] = w.gain }
+    })
+}
+
+priv fn box(mut p: [u32], x: i64, y: i64, w: i64, h: i64, color: u32) {
+    for j in std.num.max(0, y)..std.num.min(H, y + h) { for i in std.num.max(0, x)..std.num.min(W, x + w) { p[(j * W + i).to_u64()] = color } }
+}
+
+/// Draws the device, `0xAARRGGBB` with 0 for a hole. Answers 0 if the picture is the same as the last one.
+@export("pbd_draw")
+pub fn host_draw(device: u64, knobs: [f32], lamps: [f32], time: f64, mut pixels: [u32]) -> u32 {
+    let _ = (knobs, time)
+    if pixels.len() < (W * H).to_u64() { return 0 }
+    with(device, 0, { mut w =>
+        let bright: i64 = if lamps.len() > 0 && w.on { (std.f64.clamp(lamps[0].to_f64(), 0.0, 1.0) * 15.0).to_i64() } else { 0 }
+        let now = bright * 2 + (if w.on { 1 } else { 0 })
+        if now == w.shown { return 0 }
+        w.shown = now
+        box(mut pixels, 0, 0, W, H, 0xff15101a)
+        box(mut pixels, 1, 1, W - 2, H - 2, 0xff2f6f73)
+        box(mut pixels, 1, 1, W - 2, 1, 0xff58a39d)
+        // The lamp shows the wave. The host draws the knobs, the jacks and the words over this picture.
+        box(mut pixels, 27, 40, 8, 8, 0xff15101a)
+        box(mut pixels, 28, 41, 6, 6, 0xff000000 | (bright.to_u32() * 16 + 15) << 16 | (bright.to_u32() * 10 + 30) << 8 | 0x20)
+        box(mut pixels, 20, 66, 22, 20, 0xff15101a)
+        box(mut pixels, 21, 67, 20, 18, if w.on { 0xffd8dce0 } else { 0xff7c8294 })
+        1
+    })
+}
+
+/// A hand on a part: 0 is down, 1 is moved, 2 is up. Here the only part is the switch.
+@export("pbd_hand")
+pub fn host_hand(device: u64, part: u32, x: i32, y: i32, phase: u32) {
+    let _ = (part, x, y)
+    with(device, (), { mut w => if phase == 0 { w.on = !w.on } })
+}
+
+/// Writes what the device has to keep besides its knobs, and answers its size. Nothing is how it leaves the factory.
+@export("pbd_save")
+pub fn host_save(device: u64, mut memory: [u8]) -> u32 {
+    if memory.len() < 1 { return 0 }
+    with(device, 0, { mut w =>
+        if w.on { return 0 }
+        memory[0] = 0
+        1
+    })
+}
+
+/// Goes back to what was kept. This may be anything, also from a newer or broken file.
+@export("pbd_load")
+pub fn host_load(device: u64, memory: [u8]) {
+    with(device, (), { mut w => w.on = memory.len() == 0 || memory[0] != 0 })
+}

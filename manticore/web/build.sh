@@ -20,6 +20,10 @@ perl -pi -e "s/CMD Z/CTRL Z/g; s/Cmd Z/Ctrl Z/g; s/MACOS REFUSED/THE BROWSER REF
     "$out"/src/manticore/app/*.blood
 (cd "$out/src/manticore" && blood build . --release --lto full --target wasm32 --emit cdylib -o ../../PureBlood/pureblood.wasm)
 
-cp web/index.html web/host.js web/sound.js LICENSE-CLOUDS.txt ../pd-blood/LICENSE-PD.txt "$out/PureBlood/"
+cp web/index.html LICENSE-CLOUDS.txt ../pd-blood/LICENSE-PD.txt "$out/PureBlood/"
+# The page, the audio thread and the worker that tries guest devices out each run guests, and none can load a second file.
+for name in host sound trial; do cat web/guest.js "web/$name.js" > "$out/PureBlood/$name.js"; done
+# The example of a guest device, for dropping on the desk.
+guests/build.sh warm "$out/PureBlood/warm.pbd"
 python3 web/sounds.py "$out/PureBlood/Library" "$@"
 echo "$out/PureBlood"

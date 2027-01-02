@@ -334,6 +334,8 @@ pub fn explain(q: Item) -> str {
         "Loop.play" => "Blood: reads the memory a while back, or round and round when frozen"
         "Shifter.play" => "Blood: two moving heads that fade into each other change the pitch"
         "Spectral.think" => "Blood: a Fourier transform of 4096 samples, and back"
+        "pbd_sound" => "The host: runs the program in the file for 64 samples, shut in so that it reaches nothing else"
+        "tame" => "Blood: keeps every sample between -4 and 4, and turns what is no number into silence"
         "Looper.turn" => "Blood: moves on by one sample, and decides what to do with the sound of this moment"
         "Looper.write" => "Blood: puts sound where the loop was when you heard it, 1.5 ms ago"
         "Looper.read" => "Blood: reads the loop at any place, also between two samples"

@@ -294,6 +294,40 @@ pub fn host_try_cartridge(handle: u64, file: [u8]) -> bool { with_app(handle, fa
 @export("mtc_take_cartridge")
 pub fn host_take_cartridge(handle: u64, name: [u8], file: [u8]) { with_app(handle, (), { mut a => a.take_cartridge(std.text.from_utf8_lossy(name.to_vec()), file) }) }
 
+/// The oldest errand about a guest device, as `App.next_guest_errand` says it. Answers the size of the text, or 0 if there is none.
+@export("mtc_guest_next")
+pub fn host_guest_next(handle: u64, mut out: [u8]) -> u64 {
+    with_app(handle, 0, { mut a =>
+        if a.guest_out.is_empty() || a.guest_out[0].len() > out.len() { return 0 }
+        let text = a.next_guest_errand()
+        for i in 0..text.len() { out[i] = text.byte(i) }
+        text.len()
+    })
+}
+
+/// The host has checked the file of a guest device. `file` is its SHA-256 as 64 small hex digits, and `text` what the file says
+/// about itself. Answers false, and the bar says why, if the program can't use it.
+@export("mtc_guest_module")
+pub fn host_guest_module(handle: u64, file: [u8], text: [u8]) -> bool {
+    with_app(handle, false, { mut a => a.take_module(std.text.from_utf8_lossy(file.to_vec()), std.text.from_utf8_lossy(text.to_vec())) })
+}
+
+/// That file is dropped at a pixel. Answers false if no box came of it.
+@export("mtc_guest_drop")
+pub fn host_guest_drop(handle: u64, file: [u8], x: f64, y: f64) -> bool { with_app(handle, false, { mut a => a.drop_guest(std.text.from_utf8_lossy(file.to_vec()), x, y) }) }
+
+/// The file of the box with this serial number runs now, or not any more.
+@export("mtc_guest_ready")
+pub fn host_guest_ready(handle: u64, serial: u64, alive: bool) { with_app(handle, (), { mut a => a.guest_ready(serial, alive) }) }
+
+/// What the file of a box wants to keep, after a hand was on it.
+@export("mtc_guest_state")
+pub fn host_guest_state(handle: u64, serial: u64, memory: [u8]) { with_app(handle, (), { mut a => a.guest_state(serial, memory) }) }
+
+/// The picture that the file of a box drew, `0xAARRGGBB`, as wide and high as the box.
+@export("mtc_guest_picture")
+pub fn host_guest_picture(handle: u64, serial: u64, pixels: [u32]) { with_app(handle, (), { mut a => a.guest_picture(serial, pixels) }) }
+
 @export("mtc_release_all")
 pub fn host_release_all(handle: u64) { with_app(handle, (), { mut a => a.release_all() }) }
 
@@ -325,7 +359,7 @@ pub fn host_read_log(handle: u64, text: [u8]) { with_app(handle, (), { mut a => 
 
 // The sound engine has a handle of its own, and only the audio thread uses it once it plays.
 
-/// Pure Data's inputs: the microphone, and one for each NEO, FOG, looper, step sequencer, talempong and console. FOGs, loopers and consoles have an output too, after the two
+/// Pure Data's inputs: the microphone, and one for each NEO, FOG, looper, step sequencer, talempong, console and guest. FOGs, loopers, consoles and guests have an output too, after the two
 /// for the speakers. All of these are there twice: first for the sum of left and right, then for how they differ.
 pub const CHIPS: u64 = 24
 priv const INS: u64 = 1 + CHIPS * 2
@@ -345,6 +379,8 @@ pub struct Sound {
     /// The consoles, and those of boxes that are gone, for the next ones.
     priv consoles: Vec<Bent>
     priv old_consoles: Vec<Bent>
+    /// The guest devices. The host runs their files, between `guest_send` and `guest_take`.
+    priv visitors: Vec<Visitor>
     pub sampler: Sampler
     priv air: Air
     priv inputs: Vec<f32>
@@ -364,7 +400,7 @@ pub struct Sound {
 }
 
 pub fn Sound.new(sample_rate: f32) -> Sound {
-    let s = Sound { engine: pd.Engine.new(INS, OUTS, sample_rate), patches: Map.new(), chips: [], fogs: [], loopers: [], spare: [], steppers: [], racks: [], consoles: [], old_consoles: [], sampler: Sampler.new(), air: Air.new(sample_rate.to_f64()), inputs: Vec.filled(INS * pd.BLOCK, 0.0), outputs: Vec.filled(OUTS * pd.BLOCK, 0.0), line: Vec.filled(pd.BLOCK * 2, 0.0), frames: 0, blocks: 0, began: 0, stale: false, muted: false, open: 1.0 }
+    let s = Sound { engine: pd.Engine.new(INS, OUTS, sample_rate), patches: Map.new(), chips: [], fogs: [], loopers: [], spare: [], steppers: [], racks: [], consoles: [], old_consoles: [], visitors: [], sampler: Sampler.new(), air: Air.new(sample_rate.to_f64()), inputs: Vec.filled(INS * pd.BLOCK, 0.0), outputs: Vec.filled(OUTS * pd.BLOCK, 0.0), line: Vec.filled(pd.BLOCK * 2, 0.0), frames: 0, blocks: 0, began: 0, stale: false, muted: false, open: 1.0 }
     for i in 0..CHIPS { s.chips.push(Chip.new(0)) }
     let _ = s.engine.open_text(silence_patch())
     s.engine.set_dsp(true)
@@ -409,6 +445,48 @@ priv fn Sound.fog(s: Sound, serial: u64) -> Option<u64> {
     .None
 }
 
+priv fn Sound.visitor(s: Sound, serial: u64) -> Option<u64> {
+    for i in 0..s.visitors.len() { if s.visitors[i].serial == serial { return .Some(i) } }
+    .None
+}
+
+/// The place of a guest device among the channels, the sound that the host brought for the next block, as both signals of a
+/// cable in turn, and whether it did.
+priv struct Visitor { priv serial: u64, priv place: u64, priv fresh: bool, priv line: Vec<f32> }
+
+/// A sample that a file made. It may be anything, and it must not be: neither too loud, nor infinite, nor no number at all.
+@inline
+priv fn tame(x: f32) -> f32 { if x >= -4.0 && x <= 4.0 { x } else if x > 4.0 { 4.0 } else if x < -4.0 { -4.0 } else { 0.0 } }
+
+/// What a guest device hears: the 64 frames that its patch sent during the last block, left and right in turn. Answers false if
+/// there is no such box.
+pub fn Sound.guest_send(s: Sound, serial: u64, mut out: [f32]) -> bool {
+    let .Some(k) = s.visitor(serial) else { return false }
+    if out.len() < pd.BLOCK * 2 { return false }
+    let place = s.visitors[k].place
+    for i in 0..pd.BLOCK {
+        let middle = s.outputs[i * OUTS + 2 + place]
+        let side = s.outputs[i * OUTS + 2 + place + CHIPS]
+        out[i * 2] = middle + side
+        out[i * 2 + 1] = middle - side
+    }
+    true
+}
+
+/// What the file of a guest device made of it, for the next block. Without this, the box passes what it hears.
+pub fn Sound.guest_take(mut s: Sound, serial: u64, samples: [f32]) -> bool {
+    let .Some(k) = s.visitor(serial) else { return false }
+    if samples.len() < pd.BLOCK * 2 { return false }
+    for i in 0..pd.BLOCK {
+        let left = tame(samples[i * 2])
+        let right = tame(samples[i * 2 + 1])
+        s.visitors[k].line[i * 2] = (left + right) * 0.5
+        s.visitors[k].line[i * 2 + 1] = (left - right) * 0.5
+    }
+    s.visitors[k].fresh = true
+    true
+}
+
 /// Computes 64 frames of stereo. `mic` is one channel.
 pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
     // Once for all the patches of this block, not once for each.
@@ -448,6 +526,13 @@ pub fn Sound.tick(mut s: Sound, mic: [f32], mut out: [f32]) {
         for i in 0..pd.BLOCK { s.inputs[i * INS + 1 + place] = s.line[i * 2] }
         if s.consoles[k].report() is .Some(text) { s.engine.log.push(text) }
     }
+    for k in 0..s.visitors.len() {
+        let place = s.visitors[k].place
+        let fresh = s.visitors[k].fresh
+        s.visitors[k].fresh = false
+        // If nobody runs its file, what comes in goes out, like a pedal that is switched off.
+        for i in 0..pd.BLOCK { for side in 0..2 { s.inputs[i * INS + 1 + place + side * CHIPS] = if fresh { s.visitors[k].line[i * 2 + side] } else { s.outputs[i * OUTS + 2 + place + side * CHIPS] } } }
+    }
     s.engine.tick(s.inputs, mut s.outputs)
     for i in 0..pd.BLOCK { for side in 0..2 { out[i * 2 + side] = s.outputs[i * OUTS + side] } }
     // What the player tries out in the soundbank goes straight to the speakers.
@@ -485,7 +570,8 @@ pub fn Sound.fill(mut s: Sound, serial: u64, size: u64, at: u64, samples: [f32])
 
 /// Passes on a number from the program. `+3` opens a patch of kind 3 with the number as its serial, and `-` closes one.
 /// `=`, `.` and `!` bring a formula for the box with that serial, and `~r7` is the setting `r` of the chip or the grains of box 7.
-/// `*` plays a slot of the soundbank, and `_` empties one. `|` closes the speakers, or opens them.
+/// `*` plays a slot of the soundbank, and `_` empties one. `|` closes the speakers, or opens them. `%c7` is the third knob of the
+/// guest device 7, which the host brings to its file: nothing happens with it here.
 pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     if name.len() == 0 { return false }
     let serial = value.to_u64()
@@ -497,6 +583,7 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
         s.muted = value > 0.5
         return true
     }
+    if name[0] == '%' { return true }
     if name[0] == '*' {
         s.sampler.strike(0, 0, serial, 1.0, 1.0, 0)
         return true
@@ -508,7 +595,7 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
     if name[0] == '+' && name.len() > 1 {
         let kind = digits(name, 1)
         let channel: u64 = 1
-        if kind == NEO || kind == JENTIK || kind == FOG || kind == LOOPER || kind == STEPPER || kind == CONSOLE || kind == TALEMPONG {
+        if kind == NEO || kind == JENTIK || kind == FOG || kind == LOOPER || kind == STEPPER || kind == CONSOLE || kind == TALEMPONG || kind == GUEST {
             let .Some(free) = s.chip(0) else { return false }
             channel = free + 2
             // For the others, the chip only keeps the place. It is never switched on.
@@ -516,6 +603,7 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
             if kind == STEPPER { s.steppers.push(Stepper.new(serial, free, s.engine.sample_rate.to_f64())) }
             if kind == TALEMPONG { s.racks.push(Rack.new(serial, free)) }
             if kind == FOG { s.fogs.push(Fog.new(serial, free)) }
+            if kind == GUEST { s.visitors.push(Visitor { serial, place: free, fresh: false, line: Vec.filled(pd.BLOCK * 2, 0.0) }) }
             if kind == CONSOLE {
                 let old: Option<Bent> = try s.old_consoles.pop()
                 if move old is .Some(old) {
@@ -544,6 +632,7 @@ pub fn Sound.take(mut s: Sound, name: [u8], value: f32) -> bool {
         s.engine.close_patch(patch)
         if s.chip(serial) is .Some(i) { s.chips[i] = Chip.new(0) }
         if s.fog(serial) is .Some(i) { let _ = s.fogs.swap_remove(i) ?? Fog.new(0, 0) }
+        if s.visitor(serial) is .Some(i) { let _ = s.visitors.swap_remove(i) ?? Visitor { serial: 0, place: 0, fresh: false, line: [] } }
         if s.stepper(serial) is .Some(i) {
             let _ = s.steppers.swap_remove(i) ?? Stepper.new(0, 0, 1.0)
             s.sampler.leave(serial)
@@ -608,6 +697,14 @@ pub fn host_sound_tick(sound: u64, sound_in: [f32], mut sound_out: [f32]) -> boo
         true
     })
 }
+
+/// What the guest device with this serial number hears in this block, as `Sound.guest_send` says. Call it before `mtc_sound_tick`.
+@export("mtc_sound_guest_send")
+pub fn host_sound_guest_send(sound: u64, serial: u64, mut out: [f32]) -> bool { with_sound(sound, false, { mut s => s.guest_send(serial, mut out) }) }
+
+/// What its file made of that, before `mtc_sound_tick` of the same block.
+@export("mtc_sound_guest_take")
+pub fn host_sound_guest_take(sound: u64, serial: u64, samples: [f32]) -> bool { with_sound(sound, false, { mut s => s.guest_take(serial, samples) }) }
 
 /// Mutes the block if the player wants that. For when everything is in it.
 @export("mtc_sound_finish")

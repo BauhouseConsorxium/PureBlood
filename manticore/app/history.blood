@@ -178,6 +178,8 @@ priv fn App.show(mut a: App, there: Scene) {
             changed = !news.is_empty() || formula || n.x != old.x || n.y != old.y
         }
         let id: u64 = 0
+        // A guest goes back to what it kept then.
+        if before[i] is .Some(old) { if n.kind == GUEST && n.guest.alive && n.guest.memory != old.guest.memory { a.guest_out.push("load ${n.serial} ${std.enc.hex_str(n.guest.memory)}") } }
         if a.box_of(n.serial) is .Some(living) {
             id = living
             a.nodes[id] = move n

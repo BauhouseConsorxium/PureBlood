@@ -145,6 +145,7 @@ Paths begin at that folder, and every line is one paragraph. PureBlood turns the
 | DRILL | An electric drill with two piezo discs, as a noise generator. Hold the trigger or lock it, switch the hammer on, and drill into wood, steel, brick or tin |
 | SPRINGS | A cigar box with two springs, two wires and a fork on a piezo disc. Click to pluck, drag along a part to bow it. Sound in its IN jack shakes the springs, as in a spring reverb |
 | JENTIK | Mosquito larvae swim between a light and a sensor, and their shadow plays an 8-bit chip, after the Nyamuk Synthesizer by dusjagr and Hackteria (Yogyakarta, 2014). Click the water to knock, hold to cover the light. Sound in its IN jack shakes the water |
+| GUEST | An empty case for a device that somebody else wrote. Drop a `.pbd` file on the desk and it becomes that device, with its own sound, picture, knobs and jacks. See [Guest devices](#guest-devices) |
 | STICKER, JNB, BENGAWAN, BAUHOUSE | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
 | AMP | The speakers |
 
@@ -173,6 +174,16 @@ FAMIKLON is an emulator of the NES, written in Blood. Its cartridge has eight co
 The cartridge that comes with it is a small game made for this project, a ride through Yogyakarta. Its source is in `manticore/cartridge`. It plays by itself. Click the television to play: arrows, `X` to jump, `Z`, `Enter` and `C`. `Esc` gives the keys back.
 
 Click the cartridge, or drop a file on it, to use your own `.nes` file with mapper 0, 1, 2, 3, 4 or 7. It is copied to `Music/Manticore/Cartridges`, and desk files only keep its name. This project has no games of others.
+
+## Guest devices
+
+A guest device is a box that lives in one file, which ends in `.pbd`. Drop the file on the desk, and the box is there. The file is a small WebAssembly program that gets nothing from outside: it can compute sound and a picture, and nothing else. PureBlood checks it, tries it out first, and stops it when it breaks a rule.
+
+1. Build the browser version, and open it.
+2. Drop `build/web/PureBlood/warm.pbd` on the desk: it is the WARM pedal again, as a guest. Cable it like every other box.
+3. A desk file names the device by the SHA-256 of its file. Without the file, its case stands there empty and keeps the cables and the knobs until the file is dropped.
+
+`manticore/guests/template` is a device to start your own from, and `manticore/guests/build.sh template` builds it. [docs/guest-devices.md](docs/guest-devices.md) has the interface, the limits, and what was measured. Today only the browser version runs guests. On the Mac and on Linux their cases stay empty.
 
 ## The engine
 
