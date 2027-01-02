@@ -209,11 +209,13 @@ function ask() {
 
 const beside = (path) => `Library/${path.split('/').map(encodeURIComponent).join('/')}`;
 async function fetch_beside(path) { const r = await fetch(beside(path)); if (!r.ok) throw new Error(`${path}: ${r.status}`); return r; }
+// Desk files and library.txt speak of WAV files, but web/sounds.py makes FLAC of them if it can.
+const fetch_recording = (path) => fetch_beside(path.replace(/\.wav$/i, '.flac')).catch(() => fetch_beside(path));
 
 async function read_wav(key) {
   let samples = new Float32Array(), file;
   try {
-    if (key.startsWith('lib ')) samples = await decode(await (await fetch_beside(key.slice(4))).arrayBuffer());
+    if (key.startsWith('lib ')) samples = await decode(await (await fetch_recording(key.slice(4))).arrayBuffer());
     else file = await look_up(key);
   } catch (e) { console.warn(String(e)); }
   guard(() => { if (key.startsWith('nes ')) give_cartridge(key, file ?? new Uint8Array()); else lend([plain(key), file ?? samples], (...a) => x.mtc_take_wav(app, ...a)); })();
