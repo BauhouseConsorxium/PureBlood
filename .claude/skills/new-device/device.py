@@ -341,6 +341,25 @@ def size_of(key):
     return number(m[1]), number(m[2])
 
 
+def build():
+    """Compiles look.m with the app. Answers the folder."""
+    # A folder of its own, so that build.sh can run at the same time.
+    made = os.path.join(DESK, 'build', 'look')
+    os.makedirs(made, exist_ok=True)
+    env = dict(os.environ)
+    env['PATH'] = os.path.join(ROOT, '.toolchain', 'bin') + os.pathsep + env['PATH']
+    env.setdefault('BLOOD_CC', os.path.join(ROOT, '.toolchain', 'clang', 'bin', 'clang'))
+    def run(*what):
+        r = subprocess.run(what, cwd=DESK, env=env, capture_output=True, text=True)
+        if r.returncode: sys.exit((r.stdout + r.stderr)[-6000:])
+        return r.stdout
+    if os.path.isdir(CONTENT) and os.path.exists(os.path.join(CONTENT, 'pedia.py')): run('python3', 'content/pedia.py', 'build')
+    run('blood', 'build', 'manticore', '--release', '--emit', 'staticlib', '--emit-header', f'{made}/manticore.h', '-o', f'{made}/libmanticore.a')
+    frames = [x for f in ('Cocoa', 'QuartzCore', 'IOSurface', 'AudioToolbox', 'AVFoundation', 'UniformTypeIdentifiers') for x in ('-framework', f)]
+    run('/usr/bin/clang', '-O2', '-w', '-fobjc-arc', '-mmacosx-version-min=15.0', f'-I{made}', f'-I{DESK}/mac', f'{HERE}/look.m', f'{made}/libmanticore.a', *frames, '-o', f'{made}/look')
+    return made
+
+
 def look(a):
     devices, stickers = kinds()
     if a.key not in devices: sys.exit(f'{a.key} is no device in rig.blood')
@@ -360,20 +379,7 @@ def look(a):
     desk = os.path.join(out, 'look.manticore')
     with open(desk, 'w') as f: f.write('\n'.join(lines) + '\n')
 
-    # A folder of its own, so that build.sh can run at the same time.
-    made = os.path.join(DESK, 'build', 'look')
-    os.makedirs(made, exist_ok=True)
-    env = dict(os.environ)
-    env['PATH'] = os.path.join(ROOT, '.toolchain', 'bin') + os.pathsep + env['PATH']
-    env.setdefault('BLOOD_CC', os.path.join(ROOT, '.toolchain', 'clang', 'bin', 'clang'))
-    def run(*what):
-        r = subprocess.run(what, cwd=DESK, env=env, capture_output=True, text=True)
-        if r.returncode: sys.exit((r.stdout + r.stderr)[-6000:])
-        return r.stdout
-    if os.path.isdir(CONTENT) and os.path.exists(os.path.join(CONTENT, 'pedia.py')): run('python3', 'content/pedia.py', 'build')
-    run('blood', 'build', 'manticore', '--release', '--emit', 'staticlib', '--emit-header', f'{made}/manticore.h', '-o', f'{made}/libmanticore.a')
-    frames = [x for f in ('Cocoa', 'QuartzCore', 'IOSurface', 'AudioToolbox', 'AVFoundation', 'UniformTypeIdentifiers') for x in ('-framework', f)]
-    run('/usr/bin/clang', '-O2', '-w', '-fobjc-arc', '-mmacosx-version-min=15.0', f'-I{made}', f'-I{DESK}/mac', f'{HERE}/look.m', f'{made}/libmanticore.a', *frames, '-o', f'{made}/look')
+    made = build()
     actions = a.actions or (['key:A,1', 'wait:1'] if has_input else ['wait:1'])
     if len(actions) > 11: sys.exit('Eleven actions at most')
     scale = 4 if len(actions) < 2 else 3 if len(actions) < 4 else 2

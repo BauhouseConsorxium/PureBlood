@@ -12,7 +12,7 @@ pub struct Sample { pub slot: u64, pub source: str, pub start: i64, pub end: i64
 
 /// The name of a kind in files. Unlike its number, it must never change.
 pub fn kind_word(kind: u64) -> str {
-    let words: [str; 26] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "console", "talempong", "drill", "spring-box", "jentik", "noise-fest", "jnb", "bengawan"]
+    let words: [str; 27] = ["keys", "line", "tape-a", "tape-b", "mixer", "warm", "echo", "halo", "amp", "neo", "delay", "drone", "benjolin", "fog", "tesla", "looper", "kalimba", "sequencer", "console", "talempong", "drill", "spring-box", "jentik", "noise-fest", "jnb", "bengawan", "bauhouse"]
     words[kind].clone()
 }
 

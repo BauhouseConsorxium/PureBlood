@@ -47,7 +47,9 @@ pub const STICKER: u64 = 23
 pub const JNB: u64 = 24
 /// Of the Bengawan Noise Syndicate.
 pub const BENGAWAN: u64 = 25
-pub const KINDS: u64 = 26
+/// Of Bauhouse Consorxium, who make this program.
+pub const BAUHOUSE: u64 = 26
+pub const KINDS: u64 = 27
 
 @derive(Copy, Eq)
 pub enum Model { Keys, Line, Walkman, Pedal, Mixer, Amp, Neo, Delay, Drone, Benjolin, Fog, Tesla, Looper, Kalimba, Stepper, Console, Talempong, Drill, Springs, Jentik, Sticker }
@@ -495,6 +497,7 @@ pub fn make_node(kind: u64) -> Node {
         STICKER => node(kind, "NOISE FEST IS DEAD", .Sticker, BANNER_W, BANNER_H, [])
         JNB => node(kind, "JOGJA NOISE BOMBING", .Sticker, 148, 98, [])
         BENGAWAN => node(kind, "BENGAWAN NOISE SYNDICATE", .Sticker, 121, 121, [])
+        BAUHOUSE => node(kind, "BAUHOUSE CONSORXIUM", .Sticker, 178, 52, [])
         HALO => pedal(kind, "HALO", [knob("SIZE", 22, 18, 0.75), knob("MIX", 40, 18, 0.5)])
         _ => {
             let n = node(kind, "AMP", .Amp, 116, 104, [knob("WIDTH", 36, 90, 0.6), knob("MASTER", 79, 90, 0.6)])

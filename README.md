@@ -46,6 +46,8 @@ python3 -m http.server -d build/web/PureBlood
 
 PureBlood is online at https://pureblood.bauhouse.cc. Its owner updates it with `npx wrangler deploy -c web/wrangler.jsonc`.
 
+`make deploy-web` in the root of the project builds it and puts it on our site.
+
 For your own build, open http://localhost:8000. You need `wasm-ld`, a clang that can make WebAssembly (`brew install llvm lld`), and Python 3. With `ffmpeg` the recordings become FLAC, and the download is less than half as large. The folder `build/web/PureBlood` works on any web server; for the microphone it has to be `https` or `localhost`. Sounds and cartridges that you bring along stay in your browser, and SAVE downloads the desk. The page has the recordings of the first desk and the talempong; `./web/build.sh --library` adds the whole library, which is much larger. Those recordings belong to Living Sonic Lab, so ask there before you put the page on the internet.
 
 A finger works as the mouse, and a finger that rests is the right button. It was tried in Chrome and Firefox on a Mac.
@@ -143,7 +145,7 @@ Paths begin at that folder, and every line is one paragraph. PureBlood turns the
 | DRILL | An electric drill with two piezo discs, as a noise generator. Hold the trigger or lock it, switch the hammer on, and drill into wood, steel, brick or tin |
 | SPRINGS | A cigar box with two springs, two wires and a fork on a piezo disc. Click to pluck, drag along a part to bow it. Sound in its IN jack shakes the springs, as in a spring reverb |
 | JENTIK | Mosquito larvae swim between a light and a sensor, and their shadow plays an 8-bit chip, after the Nyamuk Synthesizer by dusjagr and Hackteria (Yogyakarta, 2014). Click the water to knock, hold to cover the light. Sound in its IN jack shakes the water |
-| STICKER, JNB, BENGAWAN | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
+| STICKER, JNB, BENGAWAN, BAUHOUSE | Merchandise, no sound: drop a sticker on a box and it moves with the box. Press `I` to read about the scene behind it |
 | AMP | The speakers |
 
 Most boxes are small Pure Data patches, made when the box is put on the desk. The NEO's chip, FOG, LOOPER, SEQUENCER, TALEMPONG, JENTIK and FAMIKLON compute their sound in Blood. Press `I` over a box to read about it. There are three pages:

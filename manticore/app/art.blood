@@ -157,7 +157,7 @@ priv fn draw_tray(mut p: Picture, shelf: u64) {
     p.dither(left - 23, y + 6, 17, 41, STEEL1, { _, j => j / 44.0 })
     let word: [str; 5] = ["T", "O", "O", "L", "S"]
     for i in 0..5 { p.text(word[i], left - 16, y + 9 + i.to_i64() * 7, INK) }
-    let labels: [str; 26] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "TALEMPONG", "DRILL", "SPRINGS", "JENTIK", "STICKER", "JNB", "BENGAWAN"]
+    let labels: [str; 27] = ["KEYS", "LINE IN", "TAPE 4.0", "TAPE 5.3", "MIXER", "WARM", "ECHO", "HALO", "AMP", "NEO 8BIT", "DELAY", "DRONE", "BENJOLIN", "FOG", "TESLA", "LOOPER", "KALIMBA", "SEQUENCER", "FAMIKLON", "TALEMPONG", "DRILL", "SPRINGS", "JENTIK", "STICKER", "JNB", "BENGAWAN", "BAUHOUSE"]
     let count = slots(w)
     for side in ZERO..2 {
         if if side == 0 { shelf == 0 } else { shelf + count >= KINDS } { continue }
@@ -229,6 +229,13 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
         p.disc(x, y - 2, 16, WHITE)
         p.disc(x, y - 2, 15, CLOTH)
         draw_logo(mut p, bengawan_small(), x - 13, y - 15)
+        return
+    }
+    if kind == BAUHOUSE {
+        p.soft(x - 18, y - 13, 37, 25, INK)
+        p.soft(x - 18, y - 14, 37, 25, WHITE)
+        p.soft(x - 17, y - 13, 35, 23, CLOTH)
+        draw_logo(mut p, bauhouse_small(), x - 15, y - 10)
         return
     }
     if kind == STICKER {
@@ -450,7 +457,7 @@ pub fn draw_shadow(mut p: Picture, n: Node) {
         p.dither_even(n.x + 14, n.y + n.h + 3, n.w - 24, 3, INK, 0.5)
         return
     }
-    if n.kind == JNB {
+    if n.kind == JNB || n.kind == BAUHOUSE {
         p.soft(n.x + 1, n.y + 1, n.w, n.h, INK)
         return
     }
@@ -521,7 +528,7 @@ pub fn draw_still(n: Node) -> Stamp {
         .Drill => still_drill(mut p, n)
         .Springs => still_springs(mut p, n)
         .Jentik => still_jentik(mut p, n)
-        .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else { still_sticker(mut p) }
+        .Sticker => if id == JNB { still_jnb(mut p) } else if id == BENGAWAN { still_bengawan(mut p) } else if id == BAUHOUSE { still_bauhouse(mut p) } else { still_sticker(mut p) }
     }
     let marks = if n.model is .Line | .Talempong | .Drill | .Amp | .Mixer | .Delay | .Benjolin { STEEL3 } else if n.model is .Drone | .Fog | .Console { INK } else if n.model is .Keys { skin(id)[0] } else { skin(id)[4] }
     for k in n.knobs { if k.travel == 0 { knob_base(mut p, k, marks) } }
@@ -704,6 +711,14 @@ priv fn still_bengawan(mut p: Picture) {
         if light > 0.0 && (x - 60) * (x - 60) + (y - 60) * (y - 60) < 57 * 57 { p.dither_even(x, y, 1, 1, 0xff2c3044, light) }
     } }
     draw_logo(mut p, bengawan_rows(), 4, 4)
+}
+
+/// Black, with a white edge and nothing but the name.
+priv fn still_bauhouse(mut p: Picture) {
+    p.soft(0, 0, p.w, p.h, WHITE)
+    p.soft(1, 1, p.w - 2, p.h - 2, CLOTH)
+    p.dither(2, 2, p.w - 4, p.h - 4, 0xff2c3044, { i, j => 0.5 - (i + j) / 110.0 })
+    draw_logo(mut p, bauhouse_rows(), 5, 6)
 }
 
 priv fn draw_logo(mut p: Picture, rows: [str], x: i64, y: i64) {

@@ -3,6 +3,7 @@
 //   look DESK OUT X Y W H SCALE SECONDS [ACTION ...]
 // X Y W H is the part of the window with the box, and places in actions count from X Y. ACTION is one of
 //   wait:SECONDS  click:U,V  hold:U,V,SECONDS  drag:U,V,U2,V2,SECONDS  key:LETTER,SECONDS
+//   wheel:X,Y,STEPS, whose place counts from the corner of the window
 // It writes OUT/desk.png, OUT/box.png with one picture for the start and one in the middle of each action, OUT/about.png, OUT/how.png,
 // OUT/inside.png and OUT/sound.raw (two channels of 32 bit floats), and prints when each action began and how long the work took.
 #define main host_main
@@ -64,6 +65,7 @@ static void act(const char *what) {
     if (!strncmp(what, "wait:", 5)) { go(v[0] / 2); take(); go(v[0] / 2); }
     else if (!strncmp(what, "click:", 6)) { mtc_mouse(app, 0, x, y); go(0.05); mtc_mouse(app, 4, 0, 0); go(0.05); take(); }
     else if (!strncmp(what, "hold:", 5)) { mtc_mouse(app, 0, x, y); go(v[2] / 2); take(); go(v[2] / 2); mtc_mouse(app, 4, 0, 0); }
+    else if (!strncmp(what, "wheel:", 6)) { for (int i = 0; i < fabs(v[2]); i++) { mtc_wheel(app, v[0], v[1], v[2] < 0 ? -1 : 1); go(1.0 / 60); } go(0.5); take(); }
     else if (!strncmp(what, "drag:", 5)) {
         int n = MAX(2, (int)(v[4] * 60));
         mtc_mouse(app, 0, x, y);

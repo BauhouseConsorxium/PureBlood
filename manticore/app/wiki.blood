@@ -232,6 +232,7 @@ pub fn short_title(kind: u64) -> str {
         STICKER => "Noise fest"
         JNB => "Jogja Noise"
         BENGAWAN => "Bengawan"
+        BAUHOUSE => "Bauhouse"
         _ => cased(make_node(kind).title)
     }
 }

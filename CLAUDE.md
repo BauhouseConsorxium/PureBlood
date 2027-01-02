@@ -72,7 +72,7 @@ export PATH=$R/.toolchain/bin:$PATH BLOOD_CC=$R/.toolchain/clang/bin/clang
 
 ## A new box in PureBlood touches
 
-Use the skill `new-device` for it. Its `device.py` puts the frame of a device into all these files, and shows and measures a box without the app.
+Use the skill `new-device` for it. Its `device.py` puts the frame of a device into all these files, and shows and measures a box without the app. For a sticker and the research for its article, use `new-sticker`.
 
 `rig.blood` (kind, knobs, buttons, messages, `show_knob`), `art.blood` (still and moving picture, tray icon, label), `patch.blood` (patch and schematic steps), `articles.blood` (its article, simple pictures and knobs in plain words), `schematic.blood` (explanations of new Pd objects), `app.blood` (buttons and hints), `host.blood` (only if Blood makes the sound), `save.blood` (its name in files, and any state besides knobs and switches), and tests for each.
 

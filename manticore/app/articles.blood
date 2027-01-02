@@ -29,6 +29,7 @@ pub fn article(kind: u64) -> Article {
         STICKER => about_fest()
         JNB => about_jogja()
         BENGAWAN => about_bengawan()
+        BAUHOUSE => about_bauhouse()
         _ => about_amp()
     }
 }
@@ -688,6 +689,25 @@ priv fn about_bengawan() -> Article {
         ]
         words: [fact("Collective", "A group without a boss"), fact("Compilation", "One album with many artists. Often how a scene introduces itself"), fact("Scene", "People who keep meeting at the same concerts")]
         also: [JNB, STICKER, TAPE_B]
+        cards: []
+        again: .None
+        like: ""
+        controls: []
+    }
+}
+
+priv fn about_bauhouse() -> Article {
+    Article {
+        short: "A small artist collective in Yogyakarta that joins old traditions with new machines. It makes this program."
+        facts: [fact("Family", "New media art collective"), fact("Home", "Bausasran House, Yogyakarta"), fact("People", "Budi Prakosa and Faried Noor Siregar made the congklak"), fact("Visit", "bauhouse.cc")]
+        parts: [
+            fact("What it is", "A few artists who build things together. Budi Prakosa programs and makes instruments, and has been a VJ called manticore since 2009. Faried Noor Siregar, or Askal, comes from theatre and also studies old Batak manuscripts.")
+            fact("Where it comes from", "It is at home in a shared house in the Bausasran quarter. Lifepatch, a citizen initiative in art, science and technology, and Kawan Pustaha, who copy out and study Batak manuscripts, work there too. The three have held a talk and a walk through the house together.")
+            fact("On stage", "Congkak Bunyinya is the old board game congklak as an instrument. Each hole has an infrared sensor that notices a hand or a seed, and a small computer answers with a sound. It won the main prize of Rakitswara, a contest for new instruments at Yogyakarta's arts festival.")
+            fact("Try this", "Play the SEQUENCER like a congklak board. Give each row a short sound, let it run, and drop one step after another into the holes. Then take them out again in the same order.")
+        ]
+        words: [fact("Congklak", "A game of seeds and holes for two, also called dakon or congkak"), fact("Collective", "A group without a boss"), fact("New media", "Art made with computers and circuits")]
+        also: [STEPPER, TALEMPONG, JNB]
         cards: []
         again: .None
         like: ""

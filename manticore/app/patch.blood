@@ -1031,7 +1031,7 @@ pub fn make_patch(kind: u64, serial: u64, channel: u64 = 1, frames: u64 = 0) -> 
         JENTIK => p.jentik(channel)
         SPRINGS => p.springs()
         // A sticker has no sound, and so no steps.
-        STICKER | JNB | BENGAWAN => {}
+        STICKER | JNB | BENGAWAN | BAUHOUSE => {}
         NEO => {
             p.stage("CHIP", 0, 0, "A clock counts t up, SPEED times a second. For each t the formula gives a number, and its low 8 bits are the sound. This part runs outside Pd, which hears it as an input.")
             p.stages[0].knobs.push(0)
