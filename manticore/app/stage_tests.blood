@@ -117,6 +117,29 @@ test "a click in the small view goes to the table, and M changes its size" {
     }
 }
 
+test "the small view waits while a box is dragged, and is right after it" {
+    let a = at_play()
+    let _ = a.draw(DESK_W, DESK_H)
+    let before = a.map_picture.px.clone()
+    let id = a.order[a.order.len() - 1]
+    let o = a.offset()
+    a.drag = .Body { node: id, dx: 5, dy: 5, fresh: false }
+    for i in 1..8 {
+        a.mouse_move((a.nodes[id].x + o.x + 15).to_f64(), (a.nodes[id].y + o.y + 9).to_f64(), false)
+        assert a.draw(DESK_W, DESK_H)
+        assert a.map_picture.px.view_of() == before.view_of()
+    }
+    a.mouse_up()
+    assert a.draw(DESK_W, DESK_H)
+    assert a.map_picture.px.view_of() != before.view_of()
+    let after = a.map_picture.px.clone()
+    a.map_picture = Picture.new(0, 0)
+    a.map_old = true
+    a.touched = true
+    let _ = a.draw(DESK_W, DESK_H)
+    assert a.map_picture.px.view_of() == after.view_of()
+}
+
 test "the cover goes through all looks, and clean wood is kept in a file" {
     let a = at_play()
     a.act(.Tables)

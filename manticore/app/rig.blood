@@ -169,6 +169,8 @@ pub struct Node {
     pub fitted: str
     /// What its television shows, `TUBE_W` by `TUBE_H`, or nothing while it is dark.
     pub tube: Vec<u32>
+    /// Whether that picture hasn't been drawn on the desk yet.
+    pub unseen: bool
     /// The program has crashed, the wire pulls, and the computer's keys play the game.
     pub crashed: bool
     pub pulled: bool
@@ -224,7 +226,7 @@ priv fn node(kind: u64, title: str, model: Model, w: i64, h: i64, move knobs: Ve
         kind, serial: 0, title: title.clone(), model, x: 0, y: 0, w, h, knobs, buttons: [], inputs: [], output: .None, on: true, record: false, pressed: .None
         spin: 0.0, turn: 0.0, lid: 0.0, tape: 0, level: 0.0, needle: 0.0, parts: [0.0; 4], mute: [false; 4], held: [], voices: []
         board: Board { formulas: [], which: 0, program: read_formula("").program, why: "", at: 0, one_bit: false, show: 0, clock: 0.0, lights: [0.0; 8], hue: 0.0 }
-        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], larvae: [], clips: 0, pad: 0, cartridge: "", fitted: "", tube: [], crashed: false, pulled: false, watched: false, reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
+        hold: false, mode: GRAIN, rough: false, taps: 0, first_tap: 0.0, last_tap: 0.0, sound: "", frames: empty_tape(kind), next: [], steps: [], dots: [], larvae: [], clips: 0, pad: 0, cartridge: "", fitted: "", tube: [], unseen: false, crashed: false, pulled: false, watched: false, reel: Reel { state: EMPTY, place: 0.0, undone: false, layers: 0, seconds: 0.0 }, lanes: [], beat: -1, stuck: .None
     }
 }
 

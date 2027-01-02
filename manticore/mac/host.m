@@ -530,7 +530,7 @@ static void read_bank(void) {
     link = [self displayLinkWithTarget:self selector:@selector(frame:)];
     link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    // The display link rests while the window is hidden, but the music goes on.
+    // The display link rests while the window is hidden or covered, but the music goes on.
     slow = [NSTimer timerWithTimeInterval:0.05 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     slow.tolerance = 0.02;
     [NSRunLoop.mainRunLoop addTimer:slow forMode:NSRunLoopCommonModes];
@@ -545,7 +545,12 @@ static void read_bank(void) {
     read_photos();
 }
 
-- (void)tick { if (CACurrentMediaTime() - stepped > 0.04) [self step]; }
+- (void)tick {
+    // Nobody sees a window that is covered, so nothing is drawn. Asked here, because no message comes if it was covered from the start.
+    bool covered = !(self.window.occlusionState & NSWindowOcclusionStateVisible);
+    if (link.paused != covered) link.paused = covered;
+    if (CACurrentMediaTime() - stepped > 0.04) [self step];
+}
 
 - (void)frame:(CADisplayLink *)sender {
     [self step];

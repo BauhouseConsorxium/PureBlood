@@ -219,6 +219,8 @@ pub struct App {
     pub map: u64
     priv map_view: Iso
     priv map_picture: Picture
+    /// Something moved since the small view was drawn.
+    priv map_old: bool
 }
 
 /// The program without any box.
@@ -230,7 +232,7 @@ pub fn App.bare() -> App {
         notice: "", mic: false, now: 0.0, began: -1.0, order: [], writing: .None, caret: 0, sheet: .None, cutter: .None, cutting: false, cutter_new: false, plays: 0, bank: Bank.new(), banking: false, library: Library.new(), browsing: false, from_desk: false, muted: false, bank_for: .None, bank_hover: .Nothing, cut_for: .None, file_slot: .None, file_for: .None, wants_file: false, wants: .None, kept: "", armed: .None, history: History.new(), desk_number: 0, asleep: [], load: .None, piano: make_piano(), timers: [], drag: .Nothing, hover: .Nothing, x: 0.0, y: 0.0
         wires: 0, cartridge_for: .None, wants_cartridge: false, roms: [], parcels: [], log: "", wood: Picture.new(0, 0), pan: 0, pan_want: 0, desk_pan: 0, desk: Picture.new(0, 0), base: Picture.new(0, 0), base_old: true, drawn: -1, touched: true, paths: [], tangle: Picture.new(0, 0), tangled: []
         screen: Picture.new(0, 0), shown: Picture.new(0, 0), splash: Splash.new(1, 1)
-        tables: first_tables(), preparing: false, chosen: 0, held_at: .None, stage_hover: .Nothing, stage: Picture.new(0, 0), wood_old: true, tops: [], small_wood: Picture.new(0, 0), map: 1, map_view: Iso.none(), map_picture: Picture.new(0, 0)
+        tables: first_tables(), preparing: false, chosen: 0, held_at: .None, stage_hover: .Nothing, stage: Picture.new(0, 0), wood_old: true, tops: [], small_wood: Picture.new(0, 0), map: 1, map_view: Iso.none(), map_picture: Picture.new(0, 0), map_old: true
     }
     a
 }
@@ -2507,8 +2509,15 @@ priv fn App.draw_base(mut a: App) {
     p.move_to(0, 0)
     a.base = move p
     a.base_old = false
+    a.map_old = true
+}
+
+/// Draws the small view from the side, if it is old. While a box is dragged it waits until the box is put down, because it costs about a fifth of each frame.
+priv fn App.draw_map(mut a: App) {
     let m = a.map_size()
-    if m.x == 0 { return }
+    if m.x == 0 || !a.map_old { return }
+    if a.drag is .Body { .. } { if a.map_picture.w == m.x && a.map_picture.h == m.y { return } }
+    a.map_old = false
     let small = Picture.new(m.x, m.y)
     draw_photo(mut small, 0, 0, m.x, m.y)
     small.clip(3, 3, m.x - 6, m.y - 12)
@@ -2623,12 +2632,15 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
             a.desk = draw_view(a.wood, w, a.pan, a.shelf)
             a.desk_pan = a.pan
             a.base_old = true
+            // The yellow line in the small view goes along at once.
+            a.map_picture = Picture.new(0, 0)
         }
         // The next visit to the first screen grows a new one.
         if a.splash.still.w > 1 { a.splash = Splash.new(1, 1) }
         a.screen.w = w
         a.screen.h = h
         if a.base_old { a.draw_base() }
+        a.draw_map()
         let o = a.offset()
         p.copy_all(a.base)
         p.move_to(o.x, o.y)
@@ -2638,6 +2650,7 @@ pub fn App.draw(mut a: App, w: i64, h: i64) -> bool {
             if lit { draw_light(mut p, a.nodes[id]) }
             if lit || a.covers(place) { p.stamp(a.stills[a.nodes[id].kind], a.nodes[id].x, a.nodes[id].y) }
             draw_moving(mut p, a.nodes[id], step)
+            a.nodes[id].unseen = false
             if a.nodes[id].kind == STEPPER {
                 let over: Option<u64> = .None
                 if a.hover is .Button { node, which } { if node == id { if a.nodes[id].buttons[which].action is .Pick(row) { over = .Some(row) } } }

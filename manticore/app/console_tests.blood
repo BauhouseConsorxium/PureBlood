@@ -227,6 +227,23 @@ test "a picture of the sound engine reaches the television" {
     assert a.nodes[id].tube.is_empty()
 }
 
+test "pictures of the television wait for the next step of the desk, and share it" {
+    let (a, id) = with_console()
+    a.nodes[id].on = true
+    let _ = a.draw(DESK_W, DESK_H)
+    let blue: Vec<u8> = Vec.filled(SCREEN_W * SCREEN_H, 0x21)
+    let black: Vec<u8> = Vec.filled(SCREEN_W * SCREEN_H, 0x0f)
+    a.take_picture(a.nodes[id].serial, blue)
+    assert !a.draw(DESK_W, DESK_H)
+    a.take_picture(a.nodes[id].serial, black)
+    // Half as bright: a figure that is there in every second picture stays in sight.
+    assert a.nodes[id].tube[500] == 0xff325880 || a.nodes[id].tube[500] == 0xff32587f
+    a.step(a.now + 0.04)
+    assert a.draw(DESK_W, DESK_H) && !a.nodes[id].unseen
+    a.take_picture(a.nodes[id].serial, black)
+    assert a.nodes[id].tube[500] == 0xff000000
+}
+
 test "the console plays through Pure Data, and what comes in bends it" {
     let heard: Vec<Vec<f32>> = []
     for bent in 0..2 {

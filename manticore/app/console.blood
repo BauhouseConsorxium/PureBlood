@@ -28,14 +28,16 @@ pub fn shrink_tube(picture: [u8]) -> Vec<u32> {
     out
 }
 
-/// The sound engine has drawn another picture.
+/// The sound engine has drawn another picture. The desk shows it with the next step of its animations, 30 times a second, and isn't drawn once more for it. So two pictures often share one frame of the desk. They are mixed, as on a slow tube: many games show a figure only in every second picture, and it would be gone.
 pub fn App.take_picture(mut a: App, serial: u64, picture: [u8]) {
     if picture.len() < SCREEN_W * SCREEN_H { return }
     for color in picture { if color > 64 { return } }
     for id in a.order.clone() {
         if a.nodes[id].serial != serial || a.nodes[id].kind != CONSOLE { continue }
-        a.nodes[id].tube = if picture[0] == 64 { [] } else { shrink_tube(picture) }
-        a.touched = true
+        let next: Vec<u32> = if picture[0] == 64 { [] } else { shrink_tube(picture) }
+        if a.nodes[id].unseen && a.nodes[id].tube.len() == next.len() { for i in 0..next.len() { next[i] = halfway(next[i], a.nodes[id].tube[i]) } }
+        a.nodes[id].tube = move next
+        a.nodes[id].unseen = true
     }
 }
 
