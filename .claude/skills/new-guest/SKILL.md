@@ -11,7 +11,7 @@ The interface and all limits are in `docs/guest-devices.md`. The templates hide 
 
 ```sh
 ./pbd.mjs new springs --title "SPRING BOX"        # in Blood. --c makes it in C, --in DIR puts it somewhere else
-./pbd.mjs look springs click:31,76 wait:1 knob:1,12
+./pbd.mjs look springs click:31,76 wait:1 knob:RATE,12
 ./pbd.mjs check springs
 ```
 
@@ -40,7 +40,7 @@ Somebody else's code: read its licence first, and put its notice into the folder
 
 ## 3. Sound first
 
-After each step run `look`. Without `--sound`, a device with an IN jack gets three notes; `--sound drum`, `noise`, `none` or a WAV file gives it something else. For each action you get the peak, the loudness, the pitch, how bright it is, and how much left and right differ. You can't hear it, so say that to the user, and give them `sound.wav`.
+After each step run `look`. Without `--sound`, a device with an IN jack gets three notes; `--sound drum`, `noise`, `none` or a WAV file gives it something else. `--sound burst` is one second of notes, which begins with the first action, and then silence: what you hear after it comes from the device. Use it for everything that echoes, records or loops. For each action you get the peak, the loudness, the pitch, how bright it is, and how much left and right differ. You can't hear it, so say that to the user, and give them `sound.wav`.
 
 - A block is 64 frames. Work that is done once for a block is cheap, and the sine, the power and the exponential in every sample are not. Aim below 20 microseconds for a block, and 50 at most: a desk has 1451 for all its boxes.
 - Make all memory at the start, for the highest sample rate that you allow. `check` fails if memory grows later.
@@ -52,19 +52,20 @@ After each step run `look`. Without `--sound`, a device with an IN jack gets thr
 
 ## 4. The picture
 
-Open `box.png`, which has the start and the middle of every action side by side, and then `desk.png`, which is the real app with knobs and words. `desk.png` needs the app (`./build.sh` in `manticore/`).
+Open `box.png`, which has the start and the middle of every action side by side, and then `zoom.png`, which is the real program with knobs, words and cables from close by. `desk.png` has the whole desk, to compare its size and colours with the AMP.
 
 - It should look like the thing itself standing on the desk, and not like a picture of it on a panel. `.claude/skills/new-device/looks.md` has the rules for pixels, light and shade; its functions have the same names in `Canvas`.
-- Leave pixels at 0 and the desk shows there. Its shadow is a rectangle all the same.
+- Leave pixels at 0 and the desk shows there. The program makes the shadow from that shape, so draw none around it. Keep the holes where they are while it sounds: when they change, the whole desk is drawn again.
 - Something has to move or light up when it sounds.
 - Draw only when something has changed, and answer false otherwise. Steps of 10 to 15 in a second are enough for a movement.
 - A pad is at least 12 pixels wide, and has a hint that says what the player does and hears.
+- A cable leaves over the edge of the case that is nearest to its jack: IN to the left, top or bottom, OUT to the right, top or bottom. Put the jacks where that way crosses nothing.
 - Words stay clear of knobs: a word stands 11 pixels below the middle of its knob.
 
 ## 5. Before you finish
 
 1. `check` has 0 faults. Read each `look` line: it is right for this device, or a mistake. A drone sounds by itself, and an effect doesn't.
-2. Each pad, and each knob at both ends, once in `look`. Switch it off and on while it sounds.
+2. Each pad, and each knob at both ends, once in `look`. `knob:` takes the label, or a number that begins at 1, while the code counts from 0. Switch it off and on while it sounds.
 3. State: what a hand has switched comes back after saving. `save` writes at most 256 bytes, and `load` takes any bytes at all.
 4. Drop it on the desk: `open -n build/PureBlood.app` in `manticore/`, press PLAY, and pull the file from `build/guests/` onto the desk. In the browser, serve `build/web/PureBlood` after `./web/build.sh`. Cable it, save the desk, and load it again.
 5. Tell the user where the `.pbd` is, how to play it, what you only measured, and that the same file works in the browser and on the Mac. The host for Linux has never been built.

@@ -1,0 +1,16 @@
+# Builds the template in C on Linux and looks for mistakes, as a player's computer would.
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  template-c:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -q && sudo apt-get install -y -q clang lld
+      - run: ./pbd.mjs check template-c
+      - run: ./pbd.mjs new trial --c --title "MY TRIAL" && ./pbd.mjs look trial && ./pbd.mjs check trial

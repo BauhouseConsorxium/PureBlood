@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-// The tool for making guest devices. It runs a device with the code of the browser, web/guest.js, so it needs Node 22 or later
-// and no app. docs/guest-devices.md says what a device has to have, and the skill new-guest how to make a good one.
-const HELP = `guests/pbd.mjs COMMAND
+// The tool for making guest devices. It runs a device with the code of the browser, guest.js, so it needs Node 22 or later and no
+// app. docs/guest-devices.md says what a device has to have, and the skill new-guest how to make a good one.
+// The same file is in PureBlood and in its SDK, which has other folders: sdk/make.py copies it there.
+const HELP = `pbd.mjs COMMAND
   new NAME [--c] [--title "MY BOX"] [--in DIR]   a new device from the template, in Blood or in C
-  build NAME                                     makes build/guests/NAME.pbd. NAME can be a path to a folder
-  look NAME [--knobs "0.5 1"] [--sound none|notes|noise|drum|FILE.wav] [--out DIR] [ACTION ...]
+  build NAME                                     makes NAME.pbd and says where. NAME can be a path to a folder
+  look NAME [--knobs "0.5 1"] [--sound none|notes|noise|drum|burst|FILE.wav] [--out DIR] [ACTION ...]
                                                  builds it, plays it, and writes pictures, a WAV and measured sound
   check NAME                                     builds it and looks for everything that a host or a player would trip over
 NAME can also be a .pbd file, for look and check. ACTION is one of these, with places counted from the corner of the case:
-  wait:SECONDS  click:X,Y  hold:X,Y,SECONDS  drag:X,Y,X2,Y2,SECONDS  knob:NUMBER,VALUE (counted from 1)  load:HEX`;
+  wait:SECONDS  click:X,Y  hold:X,Y,SECONDS  drag:X,Y,X2,Y2,SECONDS  load:HEX
+  knob:LABEL,VALUE  or knob:NUMBER,VALUE, where the first knob is number 1`;
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -18,17 +20,20 @@ import { spawnSync } from 'child_process';
 import { Worker } from 'worker_threads';
 import { fileURLToPath } from 'url';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url)), DESK = path.join(HERE, '..'), RATE = 44100;
-const GUEST_JS = fs.readFileSync(path.join(DESK, 'web/guest.js'), 'utf8');
+const HERE = path.dirname(fileURLToPath(import.meta.url)), RATE = 44100;
+// In the SDK the files of the browser lie in host/, and new devices go to devices/.
+const SDK = fs.existsSync(path.join(HERE, 'host/guest.js')), WEB = path.join(HERE, SDK ? 'host' : '../web'), NEW = SDK ? path.join(HERE, 'devices') : HERE;
+const SITE = 'https://pureblood.bauhouse.cc/pureblood.wasm';
+const GUEST_JS = fs.readFileSync(path.join(WEB, 'guest.js'), 'utf8');
 const { Guest, guest_shape, PBD } = new Function(`${GUEST_JS}\nreturn { Guest, guest_shape, PBD };`)();
-const APP = path.join(DESK, 'build/PureBlood.app/Contents/MacOS/PureBlood');
+const APP = path.join(HERE, '../build/PureBlood.app/Contents/MacOS/PureBlood');
 const fail = (why) => { console.error(why); process.exit(1); };
 
 // ---- making one ----
 
 function create(name, o) {
   if (!/^[a-z][a-z0-9]{1,23}$/.test(name ?? '')) fail('The name is one word with small letters and digits, such as springs');
-  const to = path.join(path.resolve(o.in ?? HERE), name), c = !!o.c;
+  const to = path.join(path.resolve(o.in ?? NEW), name), c = !!o.c;
   if (fs.existsSync(to)) fail(`${to} is there already`);
   const title = (o.title ?? name).toUpperCase();
   if (!/^[!-~]+( [!-~]+)*$/.test(title) || title.length > 24 || /["\\]/.test(title)) fail('The title has up to 24 plain letters, without quotes');
@@ -67,7 +72,7 @@ function open(file) {
 
 // The same as a browser does with a dropped file before anything else runs it, in a thread that can be ended.
 function trial(module) {
-  const code = `const { parentPort } = require('worker_threads'); let onmessage; const postMessage = (m) => parentPort.postMessage(m);\n${GUEST_JS}\n${fs.readFileSync(path.join(DESK, 'web/trial.js'), 'utf8')}\nparentPort.on('message', (data) => onmessage({ data }));`;
+  const code = `const { parentPort } = require('worker_threads'); let onmessage; const postMessage = (m) => parentPort.postMessage(m);\n${GUEST_JS}\n${fs.readFileSync(path.join(WEB, 'trial.js'), 'utf8')}\nparentPort.on('message', (data) => onmessage({ data }));`;
   return new Promise((done) => {
     const worker = new Worker(code, { eval: true });
     let began = 0, timer = setTimeout(() => end({ why: 'the thread for it does not start' }), 10000);
@@ -177,6 +182,8 @@ function source(kind) {
   // Three notes, half a second each, with a little of everything in them.
   if (kind === 'notes') return both((n) => { const at = n % 22050, pitch = [220, 277.18, 329.63][Math.floor(n / 22050) % 3], t = at / RATE * pitch; return (2 * (t - Math.floor(t)) - 1) * 0.3 * Math.min(1, at / 200) * Math.exp(-at / 9000); });
   if (kind === 'drum') return both((n) => { const at = n % 11025, t = at / RATE; return Math.sin(2 * Math.PI * (50 * t + 4 * (1 - Math.exp(-t * 30)))) * 0.7 * Math.exp(-t * 14) + roll() * 0.15 * Math.exp(-t * 60); });
+  // The notes for one second, after half a second of silence, and then nothing more: what is heard later comes from the device.
+  if (kind === 'burst') { const notes = source('notes'); return (n) => (n >= RATE / 2 && n < RATE * 1.5 ? notes(n - RATE / 2) : [0, 0]); }
   const b = fs.readFileSync(kind);
   if (b.toString('latin1', 0, 4) !== 'RIFF') fail(`${kind}: no WAV file`);
   let fmt, data;
@@ -233,22 +240,69 @@ function wav(file, s) {
   fs.writeFileSync(file, b);
 }
 
-// The case on a desk in the real app, with its knobs, jacks and words. Only where the app for the Mac has been built.
-function in_app(d, text, out, box) {
-  if (!fs.existsSync(APP)) { console.log('no desk.png: the app is not built (./build.sh)'); return; }
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'pbd-')), desk = path.join(store, 'look.manticore');
+// The program itself, as the browser runs it: from this checkout, or fetched from the site once a week. Nothing of the
+// device is sent.
+async function program() {
+  const built = process.env.PBD_DESK ?? path.join(HERE, '../build/web/PureBlood/pureblood.wasm');
+  if ((!SDK || process.env.PBD_DESK) && fs.existsSync(built)) return fs.readFileSync(built);
+  const kept = path.join(HERE, SDK ? 'build' : '../build', 'pureblood-desk.wasm');
+  const old = fs.existsSync(kept) ? fs.readFileSync(kept) : null;
+  if (old && Date.now() - fs.statSync(kept).mtimeMs < 7 * 86400000) return old;
+  console.log(`fetching PureBlood from ${SITE}, for the picture with knobs and words`);
   try {
-    fs.writeFileSync(path.join(store, `${d.hash}.pbd`), d.bytes);
-    const given = text.trim().split('\n').filter((l) => !l.startsWith('about')).map((l) => `part ${l}`), knobs = box.shape.knobs.map((_, i) => box.knobs[i]);
-    fs.writeFileSync(desk, ['MANTICORE PATCH 1', 'table 640 0 80 128 0 0', 'box guest 160 20', `module ${d.hash}`, ...given, ...(knobs.length ? [`knobs ${knobs.join(' ')}`] : []), 'box amp 500 40'].join('\n') + '\n');
-    const r = spawnSync(APP, ['--guest', path.join(out, 'desk.png'), '1', '-', desk], { encoding: 'utf8', timeout: 60000, env: { ...process.env, PUREBLOOD_GUESTS: store } });
-    const said = (r.stdout ?? '').match(/guests (\d+), said "(.*)"/);
-    if (r.status || !said || said[1] !== '1') { console.log(`the app does not take it: ${said?.[2] || r.stderr || `it ended with ${r.status}`}`); return false; }
-    return true;
-  } finally { fs.rmSync(store, { recursive: true, force: true }); }
+    const r = await fetch(SITE, { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) throw new Error(`it answers ${r.status}`);
+    const bytes = Buffer.from(await r.arrayBuffer());
+    if (!WebAssembly.validate(bytes)) throw new Error('that is not WebAssembly');
+    fs.mkdirSync(path.dirname(kept), { recursive: true });
+    fs.writeFileSync(kept, bytes);
+    return bytes;
+  } catch (e) { if (old) return old; console.log(`no desk.png, because PureBlood could not be fetched: ${e.cause?.message ?? e.message}`); return null; }
 }
 
-function look(name, o, actions) {
+// Where the box stands on that desk.
+const AT = { x: 160, y: 20 };
+// Puts the box on a desk of the real program, which reads its words, and draws the knobs, the jacks and the words over its picture.
+// Answers why the program refuses it, '' if it takes it, or null if there is no program.
+async function on_desk(d, text, out, box) {
+  const bytes = await program();
+  if (!bytes) return null;
+  const x = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+  if (!x.mtc_guest_module) { console.log('no desk.png: this PureBlood is older than guest devices. Run web/build.sh'); return null; }
+  x.__wasm_call_ctors?.();
+  const app = x.mtc_new(), enc = (s) => new TextEncoder().encode(s);
+  const lend = (list, use) => use(...list.flatMap((part) => { const at = x.blood_alloc(Math.max(16, part.byteLength), 16) >>> 0; new part.constructor(x.memory.buffer, at, part.length).set(part); return [at, part.length]; }));
+  const line = x.blood_alloc(2048, 16) >>> 0, pixels = x.blood_alloc(640 * 400 * 4, 16) >>> 0;
+  if (!lend([enc(d.hash), enc(text)], (...a) => x.mtc_guest_module(app, ...a))) return 'the program refuses what it says about itself';
+  // Past the first screen and the tables.
+  for (let i = 0; i < 2; i++) { x.mtc_step(app, 0.5 + i / 4); x.mtc_draw(app, 640, 400, 640n, pixels, 640 * 400); x.mtc_key(app, 32, 1); x.mtc_key(app, 32, 0); }
+  const parts = text.trim().split('\n').filter((l) => !l.startsWith('about')).map((l) => `part ${l}`), knobs = box.shape.knobs.map((_, i) => box.knobs[i]);
+  const desk = ['MANTICORE PATCH 1', 'table 640 0 80 128 0 0', `box guest ${AT.x} ${AT.y}`, `module ${d.hash}`, ...parts, ...(knobs.length ? [`knobs ${knobs.join(' ')}`] : []), 'box amp 500 40'];
+  // Cables as a player would lay them, from KEYS and to the AMP, because they can lie across the picture.
+  if (/^in /m.test(text)) desk.push('box keys 8 238', 'cable 2 0 0 1');
+  if (/^out /m.test(text)) desk.push('cable 0 1 0 0');
+  if (!lend([enc('YOUR DEVICE'), enc(desk.join('\n') + '\n')], (...a) => x.mtc_load_patch(app, ...a))) return 'the program refuses a desk with it';
+  let serial = 0n;
+  for (let i = 0; i < 150; i++) {
+    x.mtc_step(app, 1 + i / 60);
+    for (let n; (n = Number(x.mtc_guest_next(app, line, 2048)));) {
+      const words = Buffer.from(x.memory.buffer, line, n).toString('latin1').split(' ');
+      if (words[0] === 'open') { serial = BigInt(words[1]); x.mtc_guest_ready(app, serial, 1); }
+    }
+    if (serial && i === 30 && box.pixels) lend([box.pixels], (at, size) => x.mtc_guest_picture(app, serial, at, size));
+    x.mtc_draw(app, 640, 400, 640n, pixels, 640 * 400);
+  }
+  if (!serial) return 'the program never asks for its file';
+  const frame = new Uint32Array(x.memory.buffer, pixels, 640 * 400).slice(), { w, h } = box.shape;
+  png(path.join(out, 'desk.png'), 640, 400, frame, 2);
+  // The same from close by.
+  const left = AT.x - 10, top = AT.y - 10, wide = w + 24, high = h + 30, near = new Uint32Array(wide * high);
+  for (let j = 0; j < high; j++) near.set(frame.subarray((top + j) * 640 + left, (top + j) * 640 + left + wide), j * wide);
+  png(path.join(out, 'zoom.png'), wide, high, near, Math.max(3, Math.min(6, Math.floor(1400 / wide))));
+  return '';
+}
+
+async function look(name, o, actions) {
   const file = build(name), d = open(file), text = Buffer.from(new Guest(new WebAssembly.Instance(d.module, {})).describe()).toString('latin1');
   const wrong = faults(text); if (wrong.length) fail(wrong.join('\n'));
   const box = new Box(d.module, text), { w, h } = box.shape, out = path.resolve(o.out ?? path.join(os.tmpdir(), `pureblood-${path.basename(file, '.pbd')}`));
@@ -264,10 +318,15 @@ function look(name, o, actions) {
   shot();
   for (const action of ['wait:0.5', ...actions]) {
     const at = sound.length, [kind, rest = ''] = action.split(':'), v = rest.split(',').map(Number);
+    if (kind === 'knob' && !Number.isFinite(v[0])) {
+      const label = rest.split(',')[0], found = box.labels.findIndex((l) => l.toUpperCase() === label.toUpperCase());
+      if (found < 0) fail(`There is no knob ${label}. It has ${box.labels.join(', ')}`);
+      v[0] = found + 1;
+    }
     box.loud = 0;
     if (kind !== 'load' && (!rest || v.some((n) => !Number.isFinite(n)))) fail(`No such action: ${action}\n${HELP}`);
     if (kind === 'wait') { go(v[0] / 2); shot(); go(v[0] / 2); }
-    else if (kind === 'knob') { const k = box.shape.knobs[v[0] - 1]; if (!k) fail(`There is no knob ${v[0]}`); box.knobs[v[0] - 1] = Math.max(k[1], Math.min(k[2], v[1])); go(0.5); shot(); }
+    else if (kind === 'knob') { const k = box.shape.knobs[v[0] - 1]; if (!k || v.length !== 2) fail(`There is no knob ${v[0]}, or no value for it. The first one is number 1: ${box.labels.join(', ')}`); box.knobs[v[0] - 1] = Math.max(k[1], Math.min(k[2], v[1])); go(0.5); shot(); }
     else if (kind === 'load') { box.load(Uint8Array.from(rest.match(/../g) ?? [], (p) => parseInt(p, 16))); go(0.1); shot(); }
     else if (['click', 'hold', 'drag'].includes(kind) && v.length === { click: 2, hold: 3, drag: 5 }[kind]) {
       const part = box.pad(v[0], v[1]); if (part < 0) fail(`There is no pad at ${v[0]},${v[1]}`);
@@ -277,7 +336,7 @@ function look(name, o, actions) {
       box.hand(part, v[2] ?? v[0], v[3] ?? v[1], 2);
       go(0.05);
     } else fail(`No such action: ${action}\n${HELP}`);
-    report(action, sound.slice(at), box.loud);
+    report(kind === 'knob' ? `knob ${box.labels[v[0] - 1]} ${v[1]}` : action, sound.slice(at), box.loud);
   }
   // The pictures side by side, on the brown of a table, so that holes can be seen.
   const scale = Math.max(1, Math.min(4, Math.floor(1800 / ((w + 6) * Math.min(shots.length, 6))))), across = Math.min(shots.length, Math.max(1, Math.floor(1800 / ((w + 6) * scale)))), down = Math.ceil(shots.length / across), W = across * (w + 6), all = new Uint32Array(W * down * (h + 6)).fill(0xff4a2f2a);
@@ -286,8 +345,9 @@ function look(name, o, actions) {
   wav(path.join(out, 'sound.wav'), sound);
   const spent = [...box.spent].sort((a, b) => a - b);
   console.log(`\none block ${(spent.reduce((a, v) => a + v, 0) / spent.length * 1000).toFixed(1)} microseconds of 1451, drawn ${box.drawn} times of ${box.drawing.length}`);
-  const shown = in_app(d, text, out, box);
-  console.log(`in ${out}: box.png (the start, then one for each action, without what the host draws)${shown ? ', desk.png (in the app, with knobs and words)' : ''}, sound.wav`);
+  const why = await on_desk(d, text, out, box);
+  if (why) console.log(why);
+  console.log(`in ${out}: box.png (the start, then one for each action, without what the host draws)${why === '' ? ', desk.png (on a desk, with knobs, words and cables), zoom.png (the same from close by)' : ''}, sound.wav`);
 }
 
 async function check(name) {
@@ -367,6 +427,15 @@ async function check(name) {
   if (times) warn('it draws again although nothing has changed: pbd_draw should answer 0 then');
   const dots = quiet.pixels?.filter((v) => v).length ?? 0;
   say(dots > shape.w * shape.h / 20, 'it draws a case', 'hardly any pixel is set');
+  // The shape of the case, while it only sounds.
+  const still = new Box(d.module, text), edge = (p) => p.reduce((a, v, i) => (v ? (Math.imul(a, 16777619) ^ i) >>> 0 : a), 2166136261);
+  let shape_was = null, changes = 0;
+  for (let n = 0; n < 2000; n++) {
+    const before = still.pixels; still.play(input);
+    if (still.pixels === before) continue;
+    const now = edge(still.pixels); if (shape_was !== null && now !== shape_was) changes++; shape_was = now;
+  }
+  if (changes > 1) warn(`its outline changed ${changes} times in 3 seconds without a hand: each time the program draws the whole desk again. Move things inside the case, and keep the holes where they are`);
   const rest = new Float32Array(quiet.play(null));
   if (level(rest) > 0.0001) warn(`without a hand and without sound in it, it makes ${db(level(rest))}: right for a drone, wrong for an effect`);
   if (heard) {
@@ -376,14 +445,16 @@ async function check(name) {
     say(most > 0.001, `it can be heard, ${db(most)} at its loudest block`, 'neither sound in its jack nor a hand on its pads makes a sound');
   }
 
-  // The host for the Mac has to get the same samples and pictures.
-  if (fs.existsSync(APP)) {
-    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'pbd-')), env = { ...process.env, PUREBLOOD_GUESTS: store };
-    const one = spawnSync(APP, ['--guest-check', file, '8000'], { encoding: 'utf8', timeout: 60000, env }), two = spawnSync(process.execPath, [path.join(DESK, 'parity/guest.mjs'), file, '8000'], { encoding: 'utf8', timeout: 60000 });
-    say(one.status === 0 && one.stdout === two.stdout, 'the Mac and the browser get the same samples and pictures', one.stdout.split('\n').find((l, i) => l !== two.stdout.split('\n')[i]) ?? (one.stderr || two.stderr));
-    say(in_app(d, text, store, new Box(d.module, text)) === true, 'the app takes it', 'see above');
-    fs.rmSync(store, { recursive: true, force: true });
-  } else console.log('  skipped the Mac: the app is not built (./build.sh)');
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'pbd-'));
+  try {
+    const why = await on_desk(d, text, store, new Box(d.module, text));
+    if (why === null) console.log('  skipped the program'); else say(!why, 'the program takes it', why);
+    // The host for the Mac has to get the same samples and pictures.
+    if (!SDK && fs.existsSync(APP)) {
+      const one = spawnSync(APP, ['--guest-check', file, '8000'], { encoding: 'utf8', timeout: 60000, env: { ...process.env, PUREBLOOD_GUESTS: store } }), two = spawnSync(process.execPath, [path.join(HERE, '../parity/guest.mjs'), file, '8000'], { encoding: 'utf8', timeout: 60000 });
+      say(one.status === 0 && one.stdout === two.stdout, 'the Mac and the browser get the same samples and pictures', one.stdout.split('\n').find((l, i) => l !== two.stdout.split('\n')[i]) ?? (one.stderr || two.stderr));
+    } else if (!SDK) console.log('  skipped the Mac: the app is not built (./build.sh)');
+  } finally { fs.rmSync(store, { recursive: true, force: true }); }
   console.log(`${path.basename(file)}, ${d.bytes.length} bytes, ${d.hash.slice(0, 16)}: ${bad} faults, ${warned} things to look at`);
   process.exit(bad ? 1 : 0);
 }
@@ -403,7 +474,7 @@ if (['look', 'check'].includes(words[0]) && !process.env.PBD_INSIDE) {
 try {
   if (words[0] === 'new') create(words[1], o);
   else if (words[0] === 'build') console.log(build(words[1]));
-  else if (words[0] === 'look') look(words[1], o, words.slice(2));
+  else if (words[0] === 'look') await look(words[1], o, words.slice(2));
   else if (words[0] === 'check') await check(words[1]);
   else fail(HELP);
 } catch (e) { fail(e.constructor.name === 'Refused' ? `A host refuses or stops it: ${e.message}` : e.stack); }
