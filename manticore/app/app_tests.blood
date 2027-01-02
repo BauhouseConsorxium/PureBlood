@@ -1004,7 +1004,7 @@ test "the tool tray shows other tools when its arrow is clicked or the wheel tur
     a.mouse_move(300.0, 60.0, false)
     a.mouse_up()
     assert a.order.len() == 19 && a.nodes[18].kind == KINDS - 1
-    a.wheel(300.0, y, 12.0)
+    a.wheel(300.0, y, KINDS.to_f64())
     assert a.shelf == 0
     assert a.draw(DESK_W, DESK_H)
 }
