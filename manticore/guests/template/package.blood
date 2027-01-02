@@ -1,4 +1,4 @@
-/// The smallest guest device for PureBlood, to start a new one from. `../build.sh template` makes `template.pbd` of it.
+/// A guest device for PureBlood. `../pbd.mjs build template` makes `template.pbd` of it.
 Package {
     name: "template"
     ffi: Ffi { symbols: ["pbd_*"] }

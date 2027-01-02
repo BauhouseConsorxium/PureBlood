@@ -5,11 +5,26 @@ A guest device is a box for the desk of PureBlood that lives in one file. The pl
 This page is the interface between such a file and the program that runs it, which is called the host here. The interface has the version 1.
 
 - `manticore/guests/warm` is the WARM pedal again, as a guest, written in Blood.
-- `manticore/guests/template` is the smallest device, to start a new one from.
+- `manticore/guests/template` is a small device in Blood to start a new one from, and `manticore/guests/template-c` one in C.
+- `manticore/guests/pbd.mjs` is the tool for making devices: see the next part.
 - `manticore/guests/build.sh NAME` builds the folder `NAME` to `manticore/build/guests/NAME.pbd`.
 - `manticore/guests/hostile.py` writes devices that behave badly, for testing a host.
 
 A device can be written in any language that makes WebAssembly without imports. Nothing in the interface is about Blood.
+
+## Making one
+
+In `manticore/guests`, with Node 22 or later:
+
+```sh
+./pbd.mjs new springs --title "SPRING BOX"      # a copy of the template. --c for C
+./pbd.mjs look springs click:31,76 wait:1       # builds it, plays it, and writes pictures, a WAV and measured sound
+./pbd.mjs check springs                         # looks for everything that a host or a player would trip over
+```
+
+A device is `device.blood` or `device.c`. The file beside it, `pbd.blood` or `pureblood.h`, has all functions that the host calls and a set of tools: gliding numbers, a filter, random numbers, and a canvas with boxes, discs, lines and dots. Nobody has to use them: the interface below is all that a host knows. `pureblood.h` needs no C library, because a device can't have one.
+
+`check` runs the trial of the browser, reads the words as strictly as the program, turns all knobs to both ends, sends broken sound in, and compares two copies, other sample rates, what is kept, memory, time and silence. If the app for the Mac is built, it also compares the samples and the pictures of both hosts. It can't say whether a device sounds good.
 
 ## What the file has to have
 

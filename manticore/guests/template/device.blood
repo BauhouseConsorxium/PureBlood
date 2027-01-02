@@ -1,0 +1,89 @@
+/// A guest device to start from: WOBBLE makes the sound louder and softer in waves. Everything here is yours to change. `pbd.blood`
+/// beside it talks to the host and has the tools for sound and pictures, and it stays as it is.
+namespace template
+
+/// The size of the case. `SAYS` needs the same numbers.
+pub const W: i64 = 62
+pub const H: i64 = 94
+
+/// What the host has to know: the case, the knobs, the parts for the hand, the jacks, and the words that the host writes on it.
+/// The size comes first, and the order of the knobs and pads is their number in the code. `docs/guest-devices.md` has every line.
+pub const SAYS: str = """
+    name WOBBLE
+    size 62 94
+    knob RATE 20 20 4 0.5 12
+    knob DEPTH 42 20 0.6 0 1
+    pad 20 66 22 20 Switch it on or off
+    in 4 50
+    out 57 50
+    text 21 32 e8e2d0 RATE
+    text 43 32 e8e2d0 DEPTH
+    text 31 56 e8e2d0 WOBBLE
+    about Tremolo: the sound gets louder and softer in waves. RATE is how many waves in a second, and DEPTH how far down they go.
+    """
+
+const RATE: u64 = 0
+const DEPTH: u64 = 1
+
+/// Everything that the device remembers. Each box has two of these: one makes the sound, and the other one draws.
+pub struct Device {
+    on: bool
+    rate: f64
+    /// Where the wave is, from 0 to 1.
+    turn: f64
+    /// It follows the wave a little slowly, so that a turned knob or the switch doesn't click.
+    gain: Glide
+    /// What the last picture showed.
+    shown: i64
+}
+
+/// `rate` is how many samples there are in a second.
+pub fn Device.new(rate: f64) -> Device { Device { on: true, rate, turn: 0.0, gain: Glide.new(1.0, 0.002, rate), shown: -1 } }
+
+/// Computes one block: 64 frames in `sound` and as many in `out`, left and right in turn. `lamps` are eight numbers for the picture.
+/// Don't make a `Vec` here: memory is made in `Device.new`.
+pub fn Device.sound(mut d: Device, knobs: [f32], sound: [f32], mut out: [f32], mut lamps: [f32]) {
+    let depth = if d.on { knobs[DEPTH].to_f64() } else { 0.0 }
+    for i in 0..BLOCK {
+        d.turn += knobs[RATE].to_f64() / d.rate
+        if d.turn >= 1.0 { d.turn -= 1.0 }
+        let wave = 0.5 - 0.5 * std.f64.cos(d.turn * TAU)
+        let gain = d.gain.next(1.0 - depth * wave).to_f32()
+        out[i * 2] = sound[i * 2] * gain
+        out[i * 2 + 1] = sound[i * 2 + 1] * gain
+    }
+    lamps[0] = d.gain.value.to_f32()
+}
+
+/// Draws the whole case. Answers false if it is the same as the last one, which saves the most time. The host draws the knobs, the
+/// jacks and the words over it.
+pub fn Device.draw(mut d: Device, knobs: [f32], lamps: [f32], time: f64, mut p: Canvas) -> bool {
+    let _ = (knobs, time)
+    let bright: i64 = if d.on { (std.f64.clamp(lamps[0].to_f64(), 0.0, 1.0) * 15.0).to_i64() } else { 0 }
+    let now = bright * 2 + (if d.on { 1 } else { 0 })
+    if now == d.shown { return false }
+    d.shown = now
+    p.clear()
+    p.soft(0, 0, W, H, INK)
+    p.soft(1, 1, W - 2, H - 2, 0xff2f6f73)
+    p.dither(2, 2, W - 4, H - 4, 0xff58a39d, { x, y => 0.6 - (x + y) / 120.0 })
+    p.box(2, 1, W - 4, 1, 0xff8fd0c4)
+    // The lamp shows the wave.
+    p.disc(31, 44, 5, INK)
+    p.disc(31, 44, 4, mix(0xff3a1a1c, 0xffff9a3c, bright.to_f64() / 15.0))
+    p.soft(20, 66, 22, 20, INK)
+    p.soft(21, 67, 20, 18, if d.on { STEEL3 } else { STEEL1 })
+    true
+}
+
+/// A hand on the pad number `part`. The place counts from the corner of the case, and can be outside of it.
+pub fn Device.hand(mut d: Device, part: u64, x: i64, y: i64, phase: Phase) {
+    let _ = (part, x, y)
+    if phase == .Down { d.on = !d.on }
+}
+
+/// What the device keeps besides its knobs, 256 bytes at most. Nothing is how it leaves the factory.
+pub fn Device.save(d: Device) -> Vec<u8> { if d.on { [] } else { [0] } }
+
+/// Goes back to what was kept. These bytes can be broken or from an older version.
+pub fn Device.load(mut d: Device, kept: [u8]) { d.on = kept.len() == 0 || kept[0] != 0 }

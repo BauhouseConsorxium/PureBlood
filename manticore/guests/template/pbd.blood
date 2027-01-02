@@ -1,0 +1,192 @@
+/// The part of a guest device that is the same in all of them: what the host calls, and tools for sound and pictures. It uses
+/// `W`, `H`, `SAYS` and `Device` of `device.blood`. Its interface has the version 1, as `docs/guest-devices.md` describes it.
+namespace template
+
+/// The frames in a block.
+pub const BLOCK: u64 = 64
+/// A whole turn.
+pub const TAU: f64 = 6.283185307179586
+
+/// What a hand does on a pad.
+@derive(Eq, Copy)
+pub enum Phase { Down, Move, Up }
+
+// ---- tools for the sound ----
+
+/// A number that follows another one a little slowly, so that nothing clicks.
+@derive(Copy)
+pub struct Glide { pub value: f64, pub speed: f64 }
+
+/// After `seconds` it has gone about two thirds of the way.
+pub fn Glide.new(value: f64, seconds: f64, rate: f64) -> Glide { Glide { value, speed: 1.0 - std.f64.exp(-1.0 / (seconds * rate)) } }
+
+/// Call it once for each sample.
+@inline
+pub fn Glide.next(mut g: Glide, target: f64) -> f64 {
+    g.value += (target - g.value) * g.speed
+    g.value
+}
+
+/// A filter that takes treble away. What it takes away is the input minus its answer, so it makes a high pass too.
+@derive(Copy)
+pub struct Lowpass { pub value: f64 }
+
+pub fn Lowpass.new() -> Lowpass { Lowpass { value: 0.0 } }
+
+@inline
+pub fn Lowpass.next(mut f: Lowpass, x: f64, cutoff: f64, rate: f64) -> f64 {
+    f.value += (x - f.value) * std.f64.clamp(cutoff * TAU / rate, 0.0, 1.0)
+    // Numbers near nothing are slow for the processor, and one that is none must not stay here.
+    if !(std.f64.abs(f.value) > 0.000000000001 && std.f64.abs(f.value) < 1000000.0) { f.value = 0.0 }
+    f.value
+}
+
+/// Random numbers that are the same in every run.
+@derive(Copy)
+pub struct Dice { pub seed: u32 }
+
+pub fn Dice.new(seed: u32) -> Dice { Dice { seed } }
+
+/// From -1 to 1. As one number for each sample it is white noise.
+@overflow(wrap)
+pub fn Dice.next(mut d: Dice) -> f64 {
+    d.seed = d.seed * 1664525 + 1013904223
+    (d.seed >> 8).to_f64() / 8388608.0 - 1.0
+}
+
+/// From `low` to `high` while `v` goes from 0 to 1, with equal steps sounding equal. For pitches, cutoffs and times.
+pub fn curve(low: f64, high: f64, v: f64) -> f64 { low * std.f64.pow(high / low, v) }
+
+/// A soft ceiling: quiet sound passes, and nothing gets louder than 1.
+@inline
+pub fn soft_clip(x: f64) -> f64 { x / (1.0 + std.f64.abs(x)) }
+
+// ---- tools for the picture ----
+
+pub const INK: u32 = 0xff15101a
+pub const WHITE: u32 = 0xfffff7e6
+pub const CREAM: u32 = 0xffe8e2d0
+pub const RED: u32 = 0xffd9483b
+pub const ORANGE: u32 = 0xfff0852d
+pub const GOLD: u32 = 0xfff5c04a
+pub const STEEL0: u32 = 0xff4d5160
+pub const STEEL1: u32 = 0xff7c8294
+pub const STEEL2: u32 = 0xffaab0bd
+pub const STEEL3: u32 = 0xffd8dce0
+
+/// The picture, as `0xAARRGGBB`. Where it is 0 the case has a hole, and the desk shows. What is drawn beyond its edges is left out.
+pub struct Canvas { pub dots: Vec<u32> }
+
+pub fn Canvas.clear(mut p: Canvas) { for i in 0..p.dots.len() { p.dots[i] = 0 } }
+
+pub fn Canvas.box(mut p: Canvas, x: i64, y: i64, w: i64, h: i64, color: u32) {
+    for j in std.num.max(0, y)..std.num.min(H, y + h) { for i in std.num.max(0, x)..std.num.min(W, x + w) { p.dots[(j * W + i).to_u64()] = color } }
+}
+
+pub fn Canvas.dot(mut p: Canvas, x: i64, y: i64, color: u32) { if x >= 0 && y >= 0 && x < W && y < H { p.dots[(y * W + x).to_u64()] = color } }
+
+/// A rectangle without its four corners.
+pub fn Canvas.soft(mut p: Canvas, x: i64, y: i64, w: i64, h: i64, color: u32) {
+    p.box(x + 1, y, w - 2, h, color)
+    p.box(x, y + 1, w, h - 2, color)
+}
+
+pub fn Canvas.disc(mut p: Canvas, x: i64, y: i64, r: i64, color: u32) {
+    let size = (r.to_f64() + 0.4) * (r.to_f64() + 0.4)
+    for row in 0..r * 2 + 1 {
+        let j = row - r
+        let half = std.f64.sqrt(size - (j * j).to_f64()).to_i64()
+        p.box(x - half, y + j, half * 2 + 1, 1, color)
+    }
+}
+
+pub fn Canvas.line(mut p: Canvas, x0: i64, y0: i64, x1: i64, y1: i64, color: u32) {
+    let steps = std.num.max(1, std.num.max(std.num.max(x1 - x0, x0 - x1), std.num.max(y1 - y0, y0 - y1)))
+    for i in 0..steps + 1 {
+        let t = i.to_f64() / steps.to_f64()
+        p.dot(x0 + std.f64.floor((x1 - x0).to_f64() * t + 0.5).to_i64(), y0 + std.f64.floor((y1 - y0).to_f64() * t + 0.5).to_i64(), color)
+    }
+}
+
+const BAYER: [f64; 16] = [0.5, 8.5, 2.5, 10.5, 12.5, 4.5, 14.5, 6.5, 3.5, 11.5, 1.5, 9.5, 15.5, 7.5, 13.5, 5.5]
+
+/// Mixes a colour in with a pattern of dots. `level` gets a place in the rectangle and answers how much, from 0 to 1.
+pub fn Canvas.dither(mut p: Canvas, x: i64, y: i64, w: i64, h: i64, color: u32, level: (f64, f64) -> f64) {
+    for j in 0..h { for i in 0..w { if level(i.to_f64(), j.to_f64()) * 16.0 > BAYER[(((y + j) & 3) * 4 + ((x + i) & 3)).to_u64()] { p.dot(x + i, y + j, color) } } }
+}
+
+/// A colour between two others.
+pub fn mix(a: u32, b: u32, v: f64) -> u32 {
+    let c: u32 = 0xff
+    for shift in [16u32, 8, 0] {
+        let from = (a >> shift & 255).to_f64()
+        let to = (b >> shift & 255).to_f64()
+        c = c << 8 | (from + (to - from) * std.f64.clamp(v, 0.0, 1.0)).to_u32()
+    }
+    c
+}
+
+// ---- what the host calls ----
+
+/// The memory that the host lends may have any size, so it is checked each time.
+priv struct Held { device: Device, canvas: Canvas }
+
+@export("pbd_version")
+pub fn host_version() -> u32 { 1 }
+
+@export("pbd_describe")
+pub fn host_describe(mut text: [u8]) -> u32 {
+    if text.len() < SAYS.len() { return 0 }
+    for i in 0..SAYS.len() { text[i] = SAYS.byte(i) }
+    SAYS.len().to_u32()
+}
+
+@export("pbd_new")
+pub fn host_new(rate: f32) -> u64 {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
+    std.hot.try_box_new_shared<Held>(Held { device: Device.new(rate.to_f64()), canvas: Canvas { dots: Vec.filled((W * H).to_u64(), 0) } }).ok() ?? 0
+}
+
+/// The host only has a number for the device. Behind it is everything that it remembers.
+@inline
+priv fn with<R>(device: u64, move other: R, run: (mut Held) -> R) -> R {
+    let taken = std.hot.try_box_take<Held>(device)
+    let .Some(held) = move taken else { return other }
+    let answer = run(mut held)
+    let _ = std.hot.try_box_put<Held>(device, move held)
+    answer
+}
+
+@export("pbd_sound")
+pub fn host_sound(device: u64, knobs: [f32], sound: [f32], mut out: [f32], mut lamps: [f32]) {
+    if sound.len() < BLOCK * 2 || out.len() < BLOCK * 2 || lamps.len() < 8 { return }
+    with(device, (), { mut held => held.device.sound(knobs, sound, mut out, mut lamps) })
+}
+
+@export("pbd_draw")
+pub fn host_draw(device: u64, knobs: [f32], lamps: [f32], time: f64, mut pixels: [u32]) -> u32 {
+    if pixels.len() < (W * H).to_u64() || lamps.len() < 8 { return 0 }
+    with(device, 0, { mut held =>
+        if !held.device.draw(knobs, lamps, time, mut held.canvas) { return 0 }
+        for i in 0..held.canvas.dots.len() { pixels[i] = held.canvas.dots[i] }
+        1
+    })
+}
+
+@export("pbd_hand")
+pub fn host_hand(device: u64, part: u32, x: i32, y: i32, phase: u32) {
+    with(device, (), { mut held => held.device.hand(part.to_u64(), x.to_i64(), y.to_i64(), if phase == 0 { .Down } else if phase == 1 { .Move } else { .Up }) })
+}
+
+@export("pbd_save")
+pub fn host_save(device: u64, mut memory: [u8]) -> u32 {
+    with(device, 0, { mut held =>
+        let kept = held.device.save()
+        if kept.len() > memory.len() { return 0 }
+        for i in 0..kept.len() { memory[i] = kept[i] }
+        kept.len().to_u32()
+    })
+}
+
+@export("pbd_load")
+pub fn host_load(device: u64, memory: [u8]) { with(device, (), { mut held => held.device.load(memory) }) }

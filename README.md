@@ -183,7 +183,7 @@ A guest device is a box that lives in one file, which ends in `.pbd`. Drop the f
 2. Drop `warm.pbd` on the desk. `manticore/guests/build.sh warm` writes it to `manticore/build/guests`, and the browser version has it in `build/web/PureBlood`: it is the WARM pedal again, as a guest. Cable it like every other box.
 3. A desk file names the device by the SHA-256 of its file. Without the file, its case stands there empty and keeps the cables and the knobs until the file is dropped.
 
-`manticore/guests/template` is a device to start your own from, and `manticore/guests/build.sh template` builds it. [docs/guest-devices.md](docs/guest-devices.md) has the interface, the limits, and what was measured. The browser and the Mac run guests, and the very same file. The Mac and Linux use [Wasmtime](https://wasmtime.dev) for it, which the first build fetches and checks; it needs the network once. The host for Linux is written but was never built on Linux.
+To make your own, in Blood or in C, run `./pbd.mjs new NAME` in `manticore/guests`; `./pbd.mjs look NAME` builds and plays it, and `./pbd.mjs check NAME` looks for mistakes. [docs/guest-devices.md](docs/guest-devices.md) has the interface, the limits, and what was measured. The browser and the Mac run guests, and the very same file. The Mac and Linux use [Wasmtime](https://wasmtime.dev) for it, which the first build fetches and checks; it needs the network once. The host for Linux is written but was never built on Linux.
 
 ## The engine
 

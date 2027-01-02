@@ -1005,7 +1005,9 @@ int guests_check(const char *path, int blocks) {
         }
         if (b % 700 == 699) for (int i = 0; i < j->shape.knobs; i++) {
             seed = seed * 1664525u + 1013904223u;
-            knobs[i] = j->shape.ends[i][1] + (j->shape.ends[i][2] - j->shape.ends[i][1]) * (float)((seed >> 8) / 16777216.0);
+            // In two steps, so that the compiler doesn't join them into one with another last bit than the browser has.
+            float above = (j->shape.ends[i][2] - j->shape.ends[i][1]) * (float)((seed >> 8) / 16777216.0);
+            knobs[i] = j->shape.ends[i][1] + above;
         }
         if (b % 1900 == 1899 && j->shape.pads) { copy_hand(c, (int32_t[]){ b / 1900 % j->shape.pads, 3, 3, 0 }); copy_hand(c, (int32_t[]){ b / 1900 % j->shape.pads, 3, 3, 2 }); }
         double began = now_ms();
