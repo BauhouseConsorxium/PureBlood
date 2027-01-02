@@ -4,8 +4,9 @@ target/
 .wrangler/
 .DS_Store
 
-# The toolchain, upstream checkouts and early attempts
+# The toolchain, the runtime for guest devices, upstream checkouts and early attempts
 /.toolchain/
+/.runtime/
 /blood/
 /libpd/
 /amulet/

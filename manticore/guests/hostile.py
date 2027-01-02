@@ -124,14 +124,23 @@ def device(wrong=""):
     if wrong == "slow":
         # Counts to a thousand million in every block, which is about a second.
         sound = count(9, const(1000000000), b"") + sound
-    if wrong == "late-loop":
-        # Goes well three thousand times, and then never comes back.
+    # Calls itself without end. `imports` functions come before it, and three of ours.
+    deeper = b"".join(get(i) for i in range(9)) + b"\x10" + uleb((1 if wrong == "import" else 0) + 4)
+    if wrong == "deep":
+        sound = deeper
+    if wrong in ("late-loop", "late-trap", "late-deep"):
+        # Goes well three thousand times. Then it never comes back, or breaks, or calls itself without end.
+        bad = {"late-loop": LOOP + br(0) + END, "late-trap": UNREACHABLE, "late-deep": deeper}[wrong]
         sound = (const(TEXT_AT - 8) + const(TEXT_AT - 8) + LOAD + const(1) + ADD + STORE
-                 + const(TEXT_AT - 8) + LOAD + const(3000) + GE_U + IF + LOOP + br(0) + END + END + sound)
+                 + const(TEXT_AT - 8) + LOAD + const(3000) + GE_U + IF + bad + END + sound)
     draw = count(8, get(7), get(6) + get(8) + const(4) + MUL + ADD + const(0xFF336699 - (1 << 32)) + STORE) + const(1)
     if wrong == "draw-wild":
         # Writes far past the picture that the host asked for.
         draw = count(8, const(400000), get(6) + get(8) + const(4) + MUL + ADD + const(-1) + STORE) + const(1)
+    if wrong == "late-draw":
+        # The fortieth picture never comes. A browser can't end that one: its page hangs.
+        draw = (const(TEXT_AT - 12) + const(TEXT_AT - 12) + LOAD + const(1) + ADD + STORE
+                + const(TEXT_AT - 12) + LOAD + const(40) + GE_U + IF + LOOP + br(0) + END + END + draw)
     save = const(0)
     if wrong == "save-long":
         save = const(1000000)
@@ -190,7 +199,7 @@ def device(wrong=""):
 
 WRONG = ["import", "version", "no-memory", "no-draw", "short-sound", "no-device", "huge-memory", "grow", "large", "cut",
          "pointer-far", "pointer-none", "pointer-odd", "describe-long", "describe-nothing", "describe-junk", "describe-wild",
-         "save-long", "draw-wild", "nan", "loud", "trap-sound", "slow", "late-loop", "loop-start"] + [
+         "save-long", "draw-wild", "nan", "loud", "trap-sound", "deep", "slow", "late-loop", "late-trap", "late-deep", "late-draw", "loop-start"] + [
     "loop-" + n for n in ["pbd_alloc", "pbd_version", "pbd_describe", "pbd_new", "pbd_sound", "pbd_draw", "pbd_hand", "pbd_save", "pbd_load"]]
 
 

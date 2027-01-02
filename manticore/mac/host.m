@@ -10,6 +10,11 @@
 //   PureBlood --cut FILE PNG [OUT]  reads a sound file and makes a PNG of the loop cutter. With OUT, keeps the WAV, puts the loop on the first
 //                                  tape and writes 12 seconds of what comes out of its patch as a WAV
 //   PureBlood --bench              times the drawing and the sound
+//   PureBlood --guest PNG SECONDS FILE [DESK [OUT]]   drops a guest device, loads a desk file, plays so long without a window
+//                                  or an audio device, prints checksums of the sound and makes a PNG. OUT gets the desk as a file.
+//                                  - stands for no FILE or no DESK. With PUREBLOOD_LISTEN the sound goes to the audio device
+//   PureBlood --guest-check FILE [BLOCKS]   runs a guest device alone and prints checksums, as parity/guest.mjs does
+// Guest devices are kept in Music/Manticore/Guests, or in the folder that PUREBLOOD_GUESTS names.
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
@@ -19,6 +24,7 @@
 #include <mach/mach_time.h>
 #include <stdatomic.h>
 #include "manticore.h"
+#include "../native/guest.h"
 
 #define RATE 44100
 #define BLOCK 64
@@ -123,6 +129,7 @@ static void run_block(float *out) {
         else if (load.at || settled > SETTLE + 2000) load.at = loading;
         if (load.at >= loading) atomic_store(&load.done, true);
     }
+    guests_play(sound);
     if (!mtc_sound_tick(sound, in, BLOCK, out, BLOCK * 2)) { memset(out, 0, BLOCK * 2 * sizeof *out); failed++; }
     play_clip(out);
     mtc_sound_finish(sound, out, BLOCK * 2);
@@ -195,6 +202,9 @@ static bool start_mic(void) {
 
 // ---- between the program and the sound ----
 
+// The time for the pictures of guest devices: the one that the program got last.
+static double guest_now;
+
 static void pump(void) {
     static uint8_t text[LOG];
     unsigned at = atomic_load_explicit(&log_out, memory_order_relaxed), size = atomic_load_explicit(&log_in, memory_order_acquire) - at;
@@ -207,12 +217,18 @@ static void pump(void) {
     atomic_store_explicit(&pictures_out, seen, memory_order_release);
 
     unsigned to = atomic_load_explicit(&messages_in, memory_order_relaxed);
-    while (to - atomic_load_explicit(&messages_out, memory_order_acquire) < MESSAGES) {
-        Message *m = &messages[to % MESSAGES];
-        m->size = (uint32_t)mtc_next_message(app, (uint8_t *)m->name, sizeof m->name, &m->value, 1);
-        if (!m->size) break;
-        to++;
-        atomic_store_explicit(&messages_in, to, memory_order_release);
+    // Twice, because what the guests answer makes new messages.
+    for (int round = 0; round < 2; round++) {
+        while (to - atomic_load_explicit(&messages_out, memory_order_acquire) < MESSAGES) {
+            Message *m = &messages[to % MESSAGES];
+            m->size = (uint32_t)mtc_next_message(app, (uint8_t *)m->name, sizeof m->name, &m->value, 1);
+            if (!m->size) break;
+            // The knobs of a guest are for both of its copies. The sound engine ignores these names.
+            guests_knob(m->name, m->size, m->value);
+            to++;
+            atomic_store_explicit(&messages_in, to, memory_order_release);
+        }
+        if (!round) guests_step(guest_now);
     }
 
     if (atomic_load(&load.done)) { free(load.samples); load.samples = NULL; load.at = 0; atomic_store(&load.size, 0); atomic_store(&load.done, false); }
@@ -537,7 +553,7 @@ static void read_bank(void) {
 }
 
 - (void)step {
-    stepped = CACurrentMediaTime();
+    stepped = guest_now = CACurrentMediaTime();
     mtc_step(app, stepped);
     pump();
     read_bank();
@@ -698,6 +714,11 @@ enum { LARGEST_PATCH = 1 << 20 };
     NSURL *url = [self dropped:info];
     NSPoint p = [self convertPoint:info.draggingLocation fromView:nil];
     double k = self.window.backingScaleFactor / MAX(1, scale);
+    if (url && [url.pathExtension.lowercaseString isEqual:@"pbd"]) {
+        // The file is read and tried out on another thread. The box comes when that is done, or the bar says why not.
+        guests_drop(url.fileSystemRepresentation, floor(p.x * k), floor(p.y * k));
+        return YES;
+    }
     if (url && [url.pathExtension.lowercaseString isEqual:@"nes"]) {
         if (!mtc_drop_cartridge(app, floor(p.x * k), floor(p.y * k))) return NO;
         choose_cartridge(url);
@@ -806,10 +827,83 @@ static void play_offline(double *now, double seconds) {
     float out[BLOCK * 2];
     static double owed;
     for (double end = *now + seconds; *now < end; *now += 1.0 / 60) {
-        mtc_step(app, *now);
+        mtc_step(app, guest_now = *now);
         pump();
         for (owed += RATE / 60.0; owed >= BLOCK; owed -= BLOCK) run_block(out);
     }
+}
+
+// Waits until no file of a guest is being read any more. No sound is made meanwhile, so a test gives the same samples each time.
+static void settle(double now) {
+    for (int i = 0; i < 8000; i++) {
+        mtc_step(app, guest_now = now);
+        pump();
+        if (!guests_busy()) break;
+        usleep(1000);
+    }
+    pump();
+}
+
+static int save(const char *file, const uint32_t *px, int w, int h, int k);
+
+static int guest(int count, char **at) {
+    const char *png = at[0], *file = at[2], *desk = count > 3 ? at[3] : "-", *out = count > 4 ? at[4] : NULL;
+    double seconds = atof(at[1]), now = 100;
+    int w = 640, h = 400;
+    uint32_t *px = calloc(w * h, 4);
+    mtc_step(app, now);
+    mtc_draw(app, w, h, w, px, w * h);
+    begin();
+    settle(now);
+    if (strcmp(file, "-")) { guests_drop(file, 300, 200); settle(now); printf("dropped: guests %d, said \"%s\"\n", guests_alive(), guests_said()); }
+    if (strcmp(desk, "-")) {
+        NSData *text = [NSData dataWithContentsOfFile:@(desk)];
+        printf("desk %s\n", mtc_load_patch(app, (uint8_t *)"test", 4, (uint8_t *)(text.bytes ?: ""), text.length) ? "loaded" : "refused");
+        settle(now);
+    }
+    printf("guests %d, said \"%s\"\n", guests_alive(), guests_said());
+    bool listen = getenv("PUREBLOOD_LISTEN") != NULL;
+    if (listen) {
+        // The real audio device asks for the blocks.
+        OSStatus e = start_output();
+        if (e) { fprintf(stderr, "no sound: audio device error %d\n", (int)e); return 1; }
+        for (double end = CACurrentMediaTime() + seconds; CACurrentMediaTime() < end; usleep(16000)) { mtc_step(app, guest_now = now += 0.016); pump(); }
+        printf("sound %.2f s, peak %.3f, failed blocks %ld, late callbacks %ld, worst load %.1f%%\n", (double)frames / RATE, (double)peak, (long)failed, (long)late, (double)worst_load * 100);
+    } else {
+        float block[BLOCK * 2], top = 0;
+        uint32_t sum = 2166136261u;
+        double owed = 0, all = 0, slowest = 0;
+        long n = 0;
+        for (double end = now + seconds; now < end; now += 1.0 / 60) {
+            mtc_step(app, guest_now = now);
+            pump();
+            for (owed += RATE / 60.0; owed >= BLOCK; owed -= BLOCK) {
+                double t = CACurrentMediaTime();
+                run_block(block);
+                t = (CACurrentMediaTime() - t) * 1000;
+                all += t;
+                // The first blocks build the patches of the desk, which takes longer with or without guests.
+                if (n >= 100 && t > slowest) slowest = t;
+                for (size_t i = 0; i < sizeof block; i++) sum = (sum ^ ((uint8_t *)block)[i]) * 16777619u;
+                for (int i = 0; i < BLOCK * 2; i++) top = MAX(top, fabsf(block[i]));
+                if (++n % 500 == 0) printf("block %ld sound %08x loudest %.9g\n", n, sum, (double)top);
+            }
+        }
+        printf("%ld blocks, failed blocks %ld, one block %.4f ms, slowest after the first hundred %.3f ms\n", n, (long)failed, all / MAX(1, n), slowest);
+    }
+    printf("guests %d, said \"%s\"\n", guests_alive(), guests_said());
+    mtc_step(app, guest_now = now);
+    pump();
+    mtc_draw(app, w, h, w, px, w * h);
+    uint32_t seen = 2166136261u;
+    for (int i = 0; i < w * h * 4; i++) seen = (seen ^ ((uint8_t *)px)[i]) * 16777619u;
+    printf("picture %08x\n", seen);
+    if (out) {
+        NSMutableData *text = [NSMutableData dataWithLength:1 << 20];
+        text.length = mtc_patch(app, text.mutableBytes, text.length);
+        [text writeToFile:@(out) atomically:YES];
+    }
+    return save(png, px, w, h, 2);
 }
 
 static int save(const char *file, const uint32_t *px, int w, int h, int k) {
@@ -978,6 +1072,10 @@ int main(int argc, char **argv) {
         sound = mtc_sound_new(RATE);
         if (!app || !sound) { fputs("the sound engine doesn't start\n", stderr); return 1; }
         NSString *mode = argc > 1 ? @(argv[1]) : @"";
+        // Where dropped guest devices are kept, beside the cartridges.
+        guests_begin(app, (getenv("PUREBLOOD_GUESTS") ? @(getenv("PUREBLOOD_GUESTS")) : [music_folder() stringByAppendingPathComponent:@"Guests"]).fileSystemRepresentation);
+        if ([mode isEqual:@"--guest"] && argc > 4) return guest(argc - 2, argv + 2);
+        if ([mode isEqual:@"--guest-check"] && argc > 2) return guests_check(argv[2], argc > 3 ? atoi(argv[3]) : 4000);
         if ([mode isEqual:@"--shot"] && argc > 3) return shot(argv[2], atof(argv[3]), argc - 4, argv + 4);
         if ([mode isEqual:@"--sheet"] && argc > 4) return sheet(argv[2], argc - 3, argv + 3);
         if ([mode isEqual:@"--cut"] && argc > 3) return cut(argv[2], argv[3], argc > 4 ? argv[4] : NULL);

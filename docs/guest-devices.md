@@ -66,13 +66,13 @@ A file may be anything. These are the limits, and every host keeps all of them.
 | Limit | Value |
 |---|---|
 | Size of the file | 1 MiB |
-| Memory of one device | 16 MiB, checked after every call |
+| Memory of one device | 16 MiB. The browser checks after every call and stops the device; Wasmtime refuses the growth itself, and the device goes on |
 | What it says about itself | 8192 bytes |
 | What it keeps | 256 bytes |
 | Knobs, pads, labels | 16, 16, 24 |
 | Kinds of guests in one run of the program | 64 |
 
-- The host refuses a file that is not WebAssembly, that has an import, that lacks a function or has one with the wrong number of arguments, or that has no memory.
+- The host refuses a file that is not WebAssembly, that has an import, that lacks a function or has one with the wrong number of arguments, or that has no memory. The hosts for the Mac and for Linux also look at the type of every argument and answer, which a browser can't see: write the types exactly as above.
 - Every place that `pbd_alloc` answers is checked: not 0, a multiple of 4, and inside the memory with its whole size. The host reads and writes only the room that it asked for, and it looks at the size of the memory again after every call, because a device can make its memory grow.
 - Every size that a function answers is checked against the room that it had.
 - The text of `pbd_describe` is read by the program as carefully as a desk file. Numbers that are not numbers, places outside the case and lines that are too long are refused.
@@ -90,6 +90,14 @@ This catches a file that hangs or is far too slow always. It does not catch a fi
 - In `pbd_sound`: the audio thread stands still, and no program can end it. The page notices that the sound has said nothing for about three seconds. It leaves that thread alone, starts a new one and sends it the desk again. All guests of that moment lose their files until the page is loaded anew, because nobody knows which one it was. Recordings on tapes and loopers are lost, and the old thread keeps a processor busy until the tab is closed. This was tried in Chrome only.
 - In a function on the page (`pbd_draw`, `pbd_hand`, `pbd_save`, `pbd_load`): the page hangs, and the browser offers to close it. Nothing is lost that was saved.
 - A block that takes 20 ms or longer, three times, stops that device. A block of the whole desk has 1.45 ms.
+
+On the Mac and on Linux the host can stop a function that runs (`native/guest.c`). A file is tried out in the same way, on a thread of its own, with 2 seconds for all of it. After that:
+
+- One call of `pbd_sound` may use 3 ms of the processor. A clock thread looks every millisecond, so the call is ended 3 to 5 ms after it began; 4.7 ms was the slowest block that was measured with a device that hangs. A block of the whole desk has 1.45 ms and the audio device asks for about 8 blocks at a time, so this costs one late buffer at most. Then that box is silent inside, sound passes it, the bar says `IT TOOK TOO LONG`, and all other boxes play on.
+- A call on the window's thread (`pbd_draw`, `pbd_hand`, `pbd_save`, `pbd_load`) may use 100 ms. Then the same happens, and the window lives.
+- A block that takes 3 ms or longer, three times, stops that device.
+- The time of the processor is counted, not the time on the wall, so a call that the system held up is not taken for one that hangs.
+- The audio thread compiles nothing, waits for no lock and asks for no memory. A file is read, checked, compiled and started on other threads, and the audio thread gets the finished copy through a queue. Only when a device is stopped there, Wasmtime asks for memory once, for what it says about the fault (6 to 14 times `malloc`, measured).
 
 ## Two copies of one device
 
@@ -127,11 +135,11 @@ memory 00
 
 If the host doesn't have the file, the box is an empty case in its place, with its name, its knobs and its jacks, and the words `DROP ITS FILE HERE`. Sound passes it. When the file is dropped anywhere on the desk, every box that waits for it comes alive, with its knobs and with what was kept. If the file then describes other parts than the desk file did, the file is right: the box gets the parts of the file, and cables without a jack are taken away.
 
-The `part` lines of a desk file are read with the same care as the text of a file. The browser keeps dropped files in its own store (IndexedDB, as `pbd` and the hash), beside the sounds and cartridges, so a desk opens again without a new drop.
+The `part` lines of a desk file are read with the same care as the text of a file. The browser keeps dropped files in its own store (IndexedDB, as `pbd` and the hash), beside the sounds and cartridges, so a desk opens again without a new drop. The Mac and Linux keep them as `HASH.pbd` in the folder `Guests` beside the cartridges, in `Manticore` in the Music folder, or in the folder that `PUREBLOOD_GUESTS` names, which the tests use. A desk file that was written in a browser opens on the Mac, and the other way.
 
 ## Between the program and a host
 
-The program never runs a file. It tells the host what it needs, and the host answers. A host has to have all of this; `web/host.js` with `web/guest.js` and `web/sound.js` is the example.
+The program never runs a file. It tells the host what it needs, and the host answers. A host has to have all of this; `web/host.js` with `web/guest.js` and `web/sound.js` is the example in a browser, and `native/guest.c` the one for `mac/host.m` and `linux/host.c`.
 
 | Function in `host.blood` | Meaning |
 |---|---|
@@ -153,3 +161,39 @@ In the browser, with `warm.pbd` (30 KB) on a Mac with Apple silicon, in Chrome:
 - The guest WARM and the built-in WARM give the same samples, bit for bit, 64 samples apart: a drone into the pedal into the plain input of the amp, 1500 blocks compared from block 600 on, knobs at their start. Not compared: turning knobs, where the built-in pedal glides with Pure Data's `line~` and the guest with its own count of blocks, and the switch.
 - One call of `pbd_sound` takes 0.4 microseconds. A block of a desk with 1, 4 and 8 guests in a row takes 0.025, 0.031 and 0.039 ms, against 0.024, 0.030 and 0.037 ms with built-in pedals. A block may take 1.45 ms.
 - Starting a copy on the audio thread takes 0.04 ms from a module that the page compiled, with 0.7 ms as the slowest of 200. The page compiles, and the audio thread only makes the instance.
+
+## The Mac and Linux
+
+`native/guest.c` runs the files with [Wasmtime](https://wasmtime.dev) 48.0.12, through its C interface. `native/wasmtime.sh` fetches the release for the computer from Wasmtime's page at the first build, checks its SHA-256 against the one that is written there, and keeps it in `.runtime/`, which Git ignores. Later builds need no network. Its licence (Apache 2.0 with the LLVM exception) goes into the app as `LICENSE-WASMTIME.txt`.
+
+Why Wasmtime: the files use 128 bit vectors, because Blood makes them so, and a host has to end a call that runs. Measured with `warm.pbd` on a Mac with Apple silicon, 200000 blocks, all with the same checksum:
+
+| Runtime | One block | Notes |
+|---|---|---|
+| Wasmtime 48, compiled (Cranelift) | 0.6 to 1.0 microseconds | Compiles the file in 6 to 16 ms. Ends a call by its epoch. Limits the memory. 12.6 MB more in the program |
+| Wasmtime 48, its interpreter Pulley | 17 to 31 microseconds | Needs no right to make code |
+| WAMR 2.4.6, fast interpreter | 15.5 microseconds | About 0.45 MB. Needs another library for the vectors, which its build fetches |
+| wasm3 0.9.0 | - | Can't read the file: no vectors |
+| wasm2c | - | Needs a C compiler on the player's computer |
+
+The program grew from 3.5 MB to 16.1 MB, and the app from 12 MB to 24 MB.
+
+Under the hardened runtime of macOS a program may not make code, unless it is signed with the entitlement `com.apple.security.cs.allow-unsigned-executable-memory`; `allow-jit` alone is not enough for Wasmtime, which was tried. `build.sh` signs without the hardened runtime, so nothing is needed today. A copy that is signed with it and without the entitlement notices that, and runs the files with Pulley: 8 guests then take 0.23 ms of a block instead of 0.05 ms. `PUREBLOOD_GUEST_INTERPRETER=1` asks for Pulley too.
+
+Two ways to check a host without a window:
+
+- `PureBlood --guest-check FILE [BLOCKS]` runs one device alone and prints checksums of its sound, its lamps, its picture and what it keeps. `node parity/guest.mjs FILE [BLOCKS]` prints the same lines with the code of the browser. All lines must be equal.
+- `PureBlood --guest PNG SECONDS FILE [DESK [OUT]]` drops a file on the desk, or opens a desk, plays without the audio device, and prints checksums, the slowest block and the notices. With `PUREBLOOD_LISTEN=1` it plays through the audio device.
+
+What was measured on the Mac:
+
+- `--guest-check` and `parity/guest.mjs` print the same 25 lines over 8000 blocks for `warm.pbd`, the template and three files of `hostile.py`, also with Pulley.
+- A whole desk with 1 and 8 guests gives the same samples for 12 seconds as the code of the browser in Node with the same order of calls, the same picture in every pixel, and the same desk file.
+- All 41 files of `hostile.py`: none stops the sound or the program. Those that hang or trap later are stopped as said above.
+- A block of a desk with 1, 4 and 8 guests takes 0.030, 0.039 and 0.053 ms, against 0.029, 0.035 and 0.044 ms with built-in pedals. Through the audio device, 12 seconds with 1, 4 and 8 guests had no late buffer.
+
+Known differences and holes:
+
+- A file that makes its memory grow beyond 16 MiB is refused in a browser and goes on without the growth on the Mac.
+- A file that hangs in `pbd_draw` after it was let in hangs the page in a browser, and is stopped on the Mac.
+- The host for Linux has the same code, but it was never built or run on Linux: only its syntax was checked on a Mac. Take it as untested.

@@ -179,11 +179,11 @@ Click the cartridge, or drop a file on it, to use your own `.nes` file with mapp
 
 A guest device is a box that lives in one file, which ends in `.pbd`. Drop the file on the desk, and the box is there. The file is a small WebAssembly program that gets nothing from outside: it can compute sound and a picture, and nothing else. PureBlood checks it, tries it out first, and stops it when it breaks a rule.
 
-1. Build the browser version, and open it.
-2. Drop `build/web/PureBlood/warm.pbd` on the desk: it is the WARM pedal again, as a guest. Cable it like every other box.
+1. Build the app or the browser version, and open it.
+2. Drop `warm.pbd` on the desk. `manticore/guests/build.sh warm` writes it to `manticore/build/guests`, and the browser version has it in `build/web/PureBlood`: it is the WARM pedal again, as a guest. Cable it like every other box.
 3. A desk file names the device by the SHA-256 of its file. Without the file, its case stands there empty and keeps the cables and the knobs until the file is dropped.
 
-`manticore/guests/template` is a device to start your own from, and `manticore/guests/build.sh template` builds it. [docs/guest-devices.md](docs/guest-devices.md) has the interface, the limits, and what was measured. Today only the browser version runs guests. On the Mac and on Linux their cases stay empty.
+`manticore/guests/template` is a device to start your own from, and `manticore/guests/build.sh template` builds it. [docs/guest-devices.md](docs/guest-devices.md) has the interface, the limits, and what was measured. The browser and the Mac run guests, and the very same file. The Mac and Linux use [Wasmtime](https://wasmtime.dev) for it, which the first build fetches and checks; it needs the network once. The host for Linux is written but was never built on Linux.
 
 ## The engine
 
@@ -204,12 +204,15 @@ Two programs compare the ports with the originals:
 
 `manticore/parity/console.sh` runs public test programs on FAMIKLON's console. Give it a checkout of [nes-test-roms](https://github.com/christopherpow/nes-test-roms). All 8991 lines of the nestest log have the same registers, and 70 of 105 programs pass. Most of the others check the picture chip, interrupts or the sound chip to a few cycles, which this console doesn't do, so some games may show small faults.
 
+`PureBlood --guest-check FILE` and `node manticore/parity/guest.mjs FILE` run one guest device with Wasmtime and with the code of the browser. Both print the same checksums of its sound, its picture and what it keeps.
+
 [CLAUDE.md](CLAUDE.md) says how to port more, and which traps to expect.
 
 ## Credits
 
 - The recordings, texts and photos in `library/SonicLab` are by [Living Sonic Lab](https://sonic-lab.isi.ac.id), Etnomusikologi ISI Yogyakarta, led by Dr. Citra Aryandari. No licence of this project covers them
 - Pure Data by Miller Puckette and others ([license](pd-blood/LICENSE-PD.txt))
+- [Wasmtime](https://wasmtime.dev) by the Bytecode Alliance runs guest devices on the Mac and on Linux (Apache 2.0 with the LLVM exception; its text is in the app)
 - Clouds by Emilie Gillet, Mutable Instruments ([license](manticore/LICENSE-CLOUDS.txt))
 - The Benjolin by Rob Hordijk, and the 8Bit Mixtape Neo, were models for the boxes here. None of these makers is connected with this project.
 - FAMIKLON isn't connected with Nintendo. The NES is their console
