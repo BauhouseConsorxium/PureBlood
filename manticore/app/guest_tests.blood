@@ -416,6 +416,9 @@ test "the picture of a guest is what its file draws, with holes, and the program
     let o = a.offset()
     let p: view Picture = a.frame()
     assert p.px[((a.nodes[id].y + o.y + 80) * DESK_W + a.nodes[id].x + o.x + 40).to_u64()] == 0xff336699
+    // Its shadow has the same shape: none in the middle of the hole, and a dark one below the picture.
+    let corner = (a.nodes[id].y + o.y) * DESK_W + a.nodes[id].x + o.x
+    assert p.px[(corner + 95 * DESK_W + 40).to_u64()] == INK && p.px[(corner + 80 * DESK_W + 8).to_u64()] != INK
     // The mouse goes through the hole to the desk, and the rest can be held.
     a.notice = ""
     a.mouse_move((a.nodes[id].x + o.x + 2).to_f64(), (a.nodes[id].y + o.y + 3).to_f64(), false)
@@ -433,4 +436,28 @@ test "errands that no host fetches don't pile up" {
     a.guest_ready(a.nodes[id].serial, true)
     for i in ZERO..5000 { a.guest_hand(id, 0, i, 0, 1) }
     assert a.guest_out.len() <= 2048
+}
+
+test "cables of a guest leave its case over the nearest edge" {
+    let s = Sound.new(44100.0)
+    let a = bare_desk(mut s)
+    assert a.take_module(GUEST_FILE, "name Wide\nsize 232 132\nin 66 112\nout 128 112\n")
+    assert a.drop_guest(GUEST_FILE, 300.0, 150.0)
+    let id = a.order[0]
+    let amp = a.add_box(AMP, 460, 60)
+    let keys = a.add_box(KEYS, 10, 238)
+    assert a.connect(keys, id, 0, 1) && a.connect(id, amp, 0, 0)
+    // Both jacks are low in a wide case: down is nearer than the sides.
+    let out = a.output_end(1)
+    assert out.dx == 0 && out.dy == 1 && out.reach == 27
+    let into = a.input_end(a.cables[0])
+    assert into.dx == 0 && into.dy == 1 && into.reach == 27
+    // A second plug goes into the back of the first.
+    assert a.connect(id, amp, 1, 0)
+    let second = a.output_end(2)
+    assert second.dy == 1 && second.reach == 34
+    // Jacks at the sides of a small case keep their sides.
+    let (b, small) = guest_desk(mut s)
+    assert b.cables[1].from == small
+    assert b.output_end(1).dx == 1 && b.input_end(b.cables[0]).dx == -1
 }

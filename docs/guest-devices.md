@@ -67,8 +67,8 @@ about Distortion, as a guest: the WARM pedal again, in a file of its own.
 | `size W H` | The case in pixels of the desk. It comes before every line with a place. Without it the case is 62 by 94. | 40 to 300 wide, 40 to 200 high |
 | `knob LABEL X Y START MIN MAX` | A knob with its middle at X, Y. The host draws it and turns it, and hands its value to `pbd_sound` and `pbd_draw`. | 16 knobs, 9 letters, 8 pixels from every edge, numbers within a million |
 | `pad X Y W H HINT` | A part for the hand: a key, a switch, a plate. The device draws it. `pbd_hand` gets its number, counted from 0, and the hint is shown in the bar at the bottom. | 16 pads, inside the case, 4 pixels or more each way, 80 letters |
-| `in X Y` | The IN jack. | one, 4 pixels from every edge |
-| `out X Y` | The OUT jack. | one, 4 pixels from every edge |
+| `in X Y` | The IN jack. Its cable leaves over the nearest edge: left, top or bottom. | one, 4 pixels from every edge |
+| `out X Y` | The OUT jack. Its cable leaves over the nearest edge: right, top or bottom. | one, 4 pixels from every edge |
 | `text X Y RRGGBB WORDS` | Words in the small font of the desk, with their middle at X. A file has no font, so the host writes them. | 24 lines, 40 letters |
 | `about WORDS` | What the device is, for its page (key `I`). | one line, 240 letters |
 
@@ -93,7 +93,7 @@ A file may be anything. These are the limits, and every host keeps all of them.
 - The text of `pbd_describe` is read by the program as carefully as a desk file. Numbers that are not numbers, places outside the case and lines that are too long are refused.
 - Samples that come back are made safe in the program (`tame` in `host.blood`): nothing is louder than 4, and what is not a number becomes silence. So NaN and infinity never reach Pure Data or a memory that feeds back. A device can still be loud.
 - The lamps are made safe on their way to the picture: a number beyond a million is 0.
-- A picture is taken only if it has exactly the size of the case. The program sets every pixel that is not 0 to opaque, and draws knobs, jacks and labels over it. The shadow of a guest is a rectangle.
+- A picture is taken only if it has exactly the size of the case. The program sets every pixel that is not 0 to opaque, and draws knobs, jacks and labels over it. The shadow of a guest has the shape of its picture. Where the holes are should change only when a hand does something: each change makes the program draw the whole desk again.
 - If a function traps, or breaks one of these rules later, that box is dead: its case stays on the desk, sound passes it unchanged, and the bar says why. Nobody knows what state such a device is in, so it is not called again.
 
 ## The time that a file may take

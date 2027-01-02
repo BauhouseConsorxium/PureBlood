@@ -414,6 +414,16 @@ priv fn draw_icon(mut p: Picture, kind: u64, x: i64, y: i64) {
     }
 }
 
+/// The shadow of a picture with holes: as dark and as far away as that of a case.
+pub fn shade_shape(mut p: Picture, shape: Picture, x: i64, y: i64) {
+    for soft in [true, false] {
+        for j in ZERO..shape.h { for i in ZERO..shape.w {
+            if shape.px[(j * shape.w + i).to_u64()] == 0 { continue }
+            if soft { if (x + i + y + j) & 1 == 0 { p.box(x + i + 4, y + j + 5, 1, 1, INK) } } else { p.box(x + i + 2, y + j + 3, 1, 1, INK) }
+        } }
+    }
+}
+
 /// Only the part that the box doesn't hide.
 pub fn draw_shadow(mut p: Picture, n: Node) {
     if n.kind == STICKER {

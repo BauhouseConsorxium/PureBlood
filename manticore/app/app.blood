@@ -1570,10 +1570,23 @@ priv fn App.glide_desk(mut a: App) {
 /// The top of the tool tray, in the boxes' coordinates.
 pub fn App.tray_top(a: App) -> i64 { a.screen.h - BAR - TRAY - a.offset().y }
 
+/// A cable's end in a jack of a guest. Its jacks can be anywhere, so the cable leaves over the nearest edge and not across the
+/// picture: to the side that is usual for this jack, or up or down if that is shorter.
+priv fn guest_end(n: Node, s: Spot, way: i64) -> End {
+    let aside = if way > 0 { n.w - s.x } else { s.x }
+    let up = s.y
+    let down = n.h - s.y
+    let x = n.x + s.x
+    let y = n.y + s.y
+    if aside <= up && aside <= down { return End { x, y, dx: way, dy: 0, reach: aside + (if way > 0 { 6 } else { 7 }) } }
+    if down <= up { End { x, y, dx: 0, dy: 1, reach: down + 7 } } else { End { x, y, dx: 0, dy: -1, reach: up + 7 } }
+}
+
 /// A cable's end in an input jack.
-priv fn App.input_end(a: App, c: Cable) -> End {
+pub fn App.input_end(a: App, c: Cable) -> End {
     let n: view Node = a.nodes[c.to]
     let s = n.inputs[c.port]
+    if n.model is .Guest { return guest_end(n, s, -1) }
     // Under the console there is room, and to its left is the game pad.
     if n.model is .Console { return End { x: n.x + s.x, y: n.y + s.y, dx: 0, dy: 1, reach: n.h - s.y + 7 } }
     if n.model is .Walkman | .Mixer { End { x: n.x + s.x, y: n.y + s.y, dx: 0, dy: -1, reach: s.y + 7 } } else if n.model is .Amp { End { x: n.x + s.x, y: n.y + s.y, dx: 1, dy: 0, reach: n.w - s.x + 6 } } else { End { x: n.x + s.x, y: n.y + s.y, dx: -1, dy: 0, reach: s.x + 7 } }
@@ -1583,6 +1596,11 @@ priv fn App.input_end(a: App, c: Cable) -> End {
 priv fn App.output_at(a: App, id: u64, below: i64) -> End {
     let n: view Node = a.nodes[id]
     let s = n.output ?? Spot { x: 0, y: 0 }
+    if n.model is .Guest {
+        let e = guest_end(n, s, 1)
+        e.reach += below * 7
+        return e
+    }
     if n.model is .Drone | .Benjolin { return End { x: n.x + s.x, y: n.y + s.y, dx: -1, dy: 0, reach: s.x + 7 + below * 7 } }
     if n.model is .Walkman { End { x: n.x + s.x, y: n.y + s.y, dx: 0, dy: -1, reach: s.y + 7 + below * 7 } } else { End { x: n.x + s.x, y: n.y + s.y, dx: 1, dy: 0, reach: n.w - s.x + 6 + below * 7 } }
 }
@@ -2507,7 +2525,15 @@ priv fn App.draw_base(mut a: App) {
     let p = std.mem.replace(mut a.base, Picture.new(0, 0))
     p.copy_all(a.desk)
     p.move_to(o.x, o.y)
-    for id in a.order { draw_shadow(mut p, a.nodes[id]) }
+    for id in a.order {
+        // A guest has the shape that its file draws. Before that, and for all others, the kind says it.
+        let n: view Node = a.nodes[id]
+        if n.kind == GUEST { if a.faces.get_view(n.serial) is .Some(face) {
+            shade_shape(mut p, face.picture, n.x, n.y)
+            continue
+        } }
+        draw_shadow(mut p, n)
+    }
     let t = Picture.new(p.w, p.h)
     t.move_to(o.x, o.y)
     a.paths.clear()
